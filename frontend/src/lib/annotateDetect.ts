@@ -7,13 +7,41 @@ import {
   createIdentity,
   pruneUnusedIdentities,
 } from './reidHelpers'
+import { assignWithAppearance, descriptorForBox, type TrackReference } from './appearance'
 
 export interface DetectFrameOptions {
   conf: number
   maxDet: number
   targetClasses: string[]
   propagateReid: boolean
+  /** Match identities by colour appearance as well as overlap, and re-acquire after occlusion. */
+  appearanceReid?: boolean
   accessToken?: string | null
+}
+
+/** How many earlier frames to search for identities that dropped out (occlusion). */
+export const REACQUIRE_LOOKBACK = 8
+
+/** Most recent box of every identity within the lookback window before ``arrayIndex``. */
+export function recentTrackRefs(
+  project: VideoAnnotationProject,
+  arrayIndex: number,
+  lookback = REACQUIRE_LOOKBACK,
+): Array<{ ref: Omit<TrackReference, 'descriptor'>; imageUrl: string }> {
+  const seen = new Set<string>()
+  const out: Array<{ ref: Omit<TrackReference, 'descriptor'>; imageUrl: string }> = []
+  for (let fi = arrayIndex - 1; fi >= Math.max(0, arrayIndex - lookback); fi--) {
+    const frame = project.frames[fi]
+    for (const box of frame.boxes) {
+      if (seen.has(box.reidId)) continue
+      seen.add(box.reidId)
+      out.push({
+        ref: { reidId: box.reidId, className: box.className.toLowerCase(), bbox: box.bbox, framesAgo: arrayIndex - fi },
+        imageUrl: frame.imageUrl,
+      })
+    }
+  }
+  return out
 }
 
 function detectionsToBoxes(
@@ -100,6 +128,31 @@ export async function detectAndMergeFrame(
   }))
 
   const prev = arrayIndex > 0 ? project.frames[arrayIndex - 1]?.boxes : undefined
+
+  // Appearance path: only for frames without user boxes (re-runs keep the refresh-in-place path).
+  if (options.propagateReid && options.appearanceReid && arrayIndex > 0 && frame.boxes.length === 0 && dets.length > 0) {
+    const refs = recentTrackRefs(project, arrayIndex)
+    if (refs.length > 0) {
+      const [detDescriptors, refDescriptors] = await Promise.all([
+        Promise.all(dets.map((d) => descriptorForBox(frame.imageUrl, d.bbox))),
+        Promise.all(refs.map((r) => descriptorForBox(r.imageUrl, r.ref.bbox))),
+      ])
+      const assigned = assignWithAppearance(
+        dets.map((d, i) => ({ ...d, descriptor: detDescriptors[i] })),
+        refs.map((r, i) => ({ ...r.ref, descriptor: refDescriptors[i] })),
+        project.identities,
+        classes[0] ?? 'person',
+      )
+      const merged: VideoAnnotationProject = {
+        ...project,
+        identities: assigned.identities,
+        frames: project.frames.map((f) => (f.frameIndex === frame.frameIndex ? { ...f, boxes: assigned.boxes } : f)),
+        updatedAt: new Date().toISOString(),
+      }
+      return { ...merged, identities: pruneUnusedIdentities(merged.frames, merged.identities) }
+    }
+  }
+
   const { boxes, identities } = detectionsToBoxes(
     frame,
     dets,

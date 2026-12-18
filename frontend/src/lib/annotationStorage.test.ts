@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildExportFiles,
+  buildVocXml,
   buildReidCropIndex,
   countBoxes,
   migrateAnnotationProject,
@@ -126,5 +127,24 @@ describe('annotation export helpers', () => {
       'segments/frame_000000.txt',
     ]))
     expect(new TextDecoder().decode(files['annotations.json'])).toContain('vrush-annotation-v2')
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(['voc/frame_000000.xml', 'cvat_annotations.xml']))
+    const cvat = new TextDecoder().decode(files['cvat_annotations.xml'])
+    expect(cvat).toContain('<version>1.1</version>')
+    expect(cvat).toContain('<polygon label="person"')
+    expect(cvat).toContain('points="10.00,20.00;100.00,20.00;100.00,200.00"')
+  })
+
+  it('writes Pascal VOC XML with escaped names and clamped 1-based boxes', () => {
+    const xml = buildVocXml({
+      ...project.frames[0],
+      width: 100,
+      height: 50,
+      boxes: [{ id: 'b', className: 'cat & dog', reidId: 'p<1>', bbox: [0, 0, 120, 49.6], confidence: 1, source: 'manual', caption: '' }],
+    })
+    expect(xml).toContain('<name>cat &amp; dog</name>')
+    expect(xml).toContain('<track_id>p&lt;1&gt;</track_id>')
+    expect(xml).toContain('<xmin>1</xmin>')
+    expect(xml).toContain('<xmax>100</xmax>')
+    expect(xml).toContain('<ymax>50</ymax>')
   })
 })

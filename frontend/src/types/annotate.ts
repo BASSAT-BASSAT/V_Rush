@@ -1,4 +1,5 @@
-export type BoxSource = 'yolo26' | 'manual'
+/** 'interpolated' boxes were filled between keyframes and are worth a quick review. */
+export type BoxSource = 'yolo26' | 'manual' | 'interpolated'
 export type SegmentationSource = 'mobile_sam' | 'polygon' | 'brush'
 export type AnnotationMode = 'boxes' | 'segmentation' | 'captions' | 'identities'
 

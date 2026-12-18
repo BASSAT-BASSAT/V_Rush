@@ -21,6 +21,7 @@ def run_pipeline_bytes(
     *,
     filename: str = "image.png",
     content_type: str = "image/png",
+    step_previews: bool = False,
 ) -> ProcessResponse:
     decoded = decode_image_bytes(
         data,
@@ -29,7 +30,7 @@ def run_pipeline_bytes(
     )
     validated = validate_pipeline(raw_steps)
     before_stats = ImageStats(**image_stats(decoded.bgr))
-    result = execute_pipeline(decoded.bgr, validated)
+    result = execute_pipeline(decoded.bgr, validated, step_previews=step_previews)
     height, width = result.image_bgr.shape[:2]
     output, mime = encode_bgr_for_download(
         result.image_bgr,

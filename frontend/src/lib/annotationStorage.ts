@@ -399,6 +399,96 @@ function yoloSegmentationLines(
     )
 }
 
+function xml(text: string | number): string {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function frameStem(frame: AnnotatedFrame): string {
+  return `frame_${String(frame.frameIndex).padStart(6, '0')}`
+}
+
+/** Pascal VOC XML for one frame (integer pixel boxes, 1-based as VOC tools expect). */
+export function buildVocXml(frame: AnnotatedFrame, folder = 'frames'): string {
+  const objects = frame.boxes.map((box) => {
+    const [x1, y1, x2, y2] = box.bbox
+    const lo = (v: number) => Math.max(1, Math.round(v) + 1)
+    return [
+      '  <object>',
+      `    <name>${xml(box.className)}</name>`,
+      '    <pose>Unspecified</pose>',
+      `    <truncated>0</truncated>`,
+      `    <difficult>0</difficult>`,
+      `    <track_id>${xml(box.reidId)}</track_id>`,
+      '    <bndbox>',
+      `      <xmin>${lo(x1)}</xmin>`,
+      `      <ymin>${lo(y1)}</ymin>`,
+      `      <xmax>${Math.min(frame.width, lo(x2))}</xmax>`,
+      `      <ymax>${Math.min(frame.height, lo(y2))}</ymax>`,
+      '    </bndbox>',
+      '  </object>',
+    ].join('\n')
+  })
+  return [
+    '<annotation>',
+    `  <folder>${xml(folder)}</folder>`,
+    `  <filename>${frameStem(frame)}.jpg</filename>`,
+    '  <source><database>V-Rush</database></source>',
+    `  <size><width>${frame.width}</width><height>${frame.height}</height><depth>3</depth></size>`,
+    '  <segmented>0</segmented>',
+    ...objects,
+    '</annotation>',
+    '',
+  ].join('\n')
+}
+
+/** CVAT "for images 1.1" XML: boxes and polygons, with identity as a track_id attribute. */
+export function buildCvatXml(project: VideoAnnotationProject, classNames: string[]): string {
+  const f2 = (v: number) => v.toFixed(2)
+  const labels = classNames
+    .map((name) => `      <label><name>${xml(name)}</name><attributes><attribute><name>track_id</name><input_type>text</input_type></attribute></attributes></label>`)
+    .join('\n')
+  const images = project.frames.map((frame, index) => {
+    const shapes = [
+      ...frame.boxes.map(
+        (box) =>
+          `    <box label="${xml(box.className)}" source="${box.source === 'yolo26' ? 'auto' : 'manual'}" occluded="0" xtl="${f2(box.bbox[0])}" ytl="${f2(box.bbox[1])}" xbr="${f2(box.bbox[2])}" ybr="${f2(box.bbox[3])}" z_order="0"><attribute name="track_id">${xml(box.reidId)}</attribute></box>`,
+      ),
+      ...frame.segmentations.flatMap((seg) =>
+        seg.polygons
+          .filter((ring) => ring.length >= 3)
+          .map(
+            (ring) =>
+              `    <polygon label="${xml(seg.className)}" source="manual" occluded="0" points="${ring.map(([x, y]) => `${f2(x)},${f2(y)}`).join(';')}" z_order="0"><attribute name="track_id">${xml(seg.reidId ?? '')}</attribute></polygon>`,
+          ),
+      ),
+    ]
+    return [`  <image id="${index}" name="${frameStem(frame)}.jpg" width="${frame.width}" height="${frame.height}">`, ...shapes, '  </image>'].join('\n')
+  })
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<annotations>',
+    '  <version>1.1</version>',
+    '  <meta>',
+    '    <task>',
+    `      <name>${xml(project.videoName)}</name>`,
+    `      <size>${project.frames.length}</size>`,
+    '      <mode>annotation</mode>',
+    '      <labels>',
+    labels,
+    '      </labels>',
+    '    </task>',
+    '  </meta>',
+    ...images,
+    '</annotations>',
+    '',
+  ].join('\n')
+}
+
 /** Build export JSON + sidecar files for zip. */
 export async function buildExportFiles(
   project: VideoAnnotationProject,
@@ -477,9 +567,11 @@ export async function buildExportFiles(
       '- `segments/`: YOLO normalized polygon segmentation labels.',
       '- `coco.json`: COCO boxes and polygon segmentations.',
       '- `classes.txt` and `data.yaml`: explicit class-id mapping for training tools.',
+      '- `voc/`: Pascal VOC XML per frame (boxes; identity in `track_id`).',
+      '- `cvat_annotations.xml`: CVAT for images 1.1 (boxes + polygons; identity as `track_id` attribute).',
       '- `reid_index.json`: identity-to-frame crop index with captions.',
       '',
-      'MOT and CVAT converters should consume `annotations.json` so identity and caption metadata remain available.',
+      'Interpolated boxes have `source: "interpolated"` in `annotations.json`; review them before training.',
       '',
     ].join('\n'),
   )
@@ -539,6 +631,7 @@ export async function buildExportFiles(
       })
     }
   })
+  files['cvat_annotations.xml'] = enc.encode(buildCvatXml(project, classNames))
   files['coco.json'] = enc.encode(JSON.stringify({
     info: { description: 'V-Rush annotation export', version: '2' },
     images: cocoImages,
@@ -548,6 +641,7 @@ export async function buildExportFiles(
 
   for (const f of project.frames) {
     const lines = f.boxes.map((b) => yoloLine(b, classNames, f.width, f.height))
+    files[`voc/${frameStem(f)}.xml`] = enc.encode(buildVocXml(f))
     const labelPath = `labels/frame_${String(f.frameIndex).padStart(6, '0')}.txt`
     files[labelPath] = enc.encode(lines.join('\n'))
     const segmentLines = f.segmentations.flatMap((segmentation) =>

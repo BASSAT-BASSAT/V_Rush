@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnnotateCanvas } from '../components/AnnotateCanvas'
+import { AnnotateReviewPanel } from '../components/AnnotateReviewPanel'
+import { BoxInspector } from '../components/BoxInspector'
+import { interpolateTrack } from '../lib/annotationReview'
 import { AnnotateVideoUpload } from '../components/AnnotateVideoUpload'
 import {
   deleteLocalAnnotationProject,
@@ -88,6 +91,7 @@ export function AnnotatePage() {
   const [maxDet] = useState(50)
   const [targetClasses, setTargetClasses] = useState<string[]>(['person'])
   const [propagateReid, setPropagateReid] = useState(true)
+  const [appearanceReid, setAppearanceReid] = useState(true)
   const [classFilter, setClassFilter] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
@@ -235,6 +239,44 @@ export function AnnotatePage() {
     },
     [project, currentFrame, commitProject],
   )
+
+  const jumpTo = useCallback((frameArrayIndex: number, boxId?: string) => {
+    setFrameIndex(frameArrayIndex)
+    setSelectedBoxId(boxId ?? null)
+    setSelectedSegmentationId(null)
+  }, [])
+
+  const interpolateIdentity = useCallback(
+    (reidId: string) => {
+      if (!project) return
+      const { project: next, added } = interpolateTrack(project, reidId)
+      if (added === 0) {
+        setInfoMessage('Nothing to interpolate: this identity needs boxes on two frames with a gap between them.')
+        return
+      }
+      commitProject(next)
+      setInfoMessage(`Interpolated ${added} box(es) for ${project.identities[reidId]?.displayName ?? reidId}. Review them (marked ~), then undo if needed.`)
+    },
+    [project, commitProject],
+  )
+
+  const interpolateAllIdentities = useCallback(() => {
+    if (!project) return
+    let working = project
+    let total = 0
+    for (const reidId of Object.keys(project.identities)) {
+      const res = interpolateTrack(working, reidId)
+      working = res.project
+      total += res.added
+    }
+    if (total === 0) {
+      setInfoMessage('No track gaps to fill.')
+      return
+    }
+    // One commit, so a single Undo removes the whole pass.
+    commitProject(working)
+    setInfoMessage(`Interpolated ${total} box(es) across all tracks. Interpolated boxes are marked ~ in the box list.`)
+  }, [project, commitProject])
 
   const deleteSelectedBox = useCallback(() => {
     if (!selectedBoxId || !currentFrame) return
@@ -463,9 +505,10 @@ export function AnnotatePage() {
       maxDet,
       targetClasses,
       propagateReid,
+      appearanceReid,
       accessToken,
     }),
-    [conf, maxDet, targetClasses, propagateReid, accessToken],
+    [conf, maxDet, targetClasses, propagateReid, appearanceReid, accessToken],
   )
 
   const addIdentity = useCallback(() => {
@@ -1139,6 +1182,16 @@ export function AnnotatePage() {
                       YOLO keeps IDs across frames
                     </label>
                   )}
+                  {multiFrame && propagateReid && (
+                    <label className="annotate__check" title="Compares clothing colours as well as box overlap, and re-finds people hidden for up to 8 frames.">
+                      <input
+                        type="checkbox"
+                        checked={appearanceReid}
+                        onChange={(e) => setAppearanceReid(e.target.checked)}
+                      />
+                      Match by appearance (re-find after occlusion)
+                    </label>
+                  )}
                   {multiFrame && (
                     <button
                       type="button"
@@ -1568,6 +1621,26 @@ export function AnnotatePage() {
                 )}
               </>
             )}
+
+            <BoxInspector
+              frame={currentFrame}
+              identities={identityList}
+              selectedBoxId={selectedBoxId}
+              onSelect={setSelectedBoxId}
+              onChange={(boxId, patch) =>
+                updateFrameBoxes(currentFrame.boxes.map((b) => (b.id === boxId ? { ...b, ...patch } : b)))
+              }
+              onDelete={(boxId) => {
+                updateFrameBoxes(currentFrame.boxes.filter((b) => b.id !== boxId))
+                if (selectedBoxId === boxId) setSelectedBoxId(null)
+              }}
+            />
+            <AnnotateReviewPanel
+              project={project}
+              onJump={jumpTo}
+              onInterpolate={interpolateIdentity}
+              onInterpolateAll={interpolateAllIdentities}
+            />
 
             <p className="annotate__stats">
               {project.frames.length} frames · {countBoxes(project.frames)} boxes ·{' '}

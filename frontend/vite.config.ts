@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -18,10 +18,24 @@ function resolveEnvDir(): string {
   return hasRootEnv ? root : __dirname
 }
 
+/**
+ * Link previews (WhatsApp, LinkedIn, X…) need absolute image URLs. ``__SITE_URL__`` in index.html becomes
+ * ``VITE_SITE_URL`` or, on Vercel, the production domain; locally it falls back to an empty (relative) URL.
+ */
+function siteUrlPlugin(mode: string): Plugin {
+  const env = loadEnv(mode, resolveEnvDir(), '')
+  const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
+  const site = (env.VITE_SITE_URL || (vercelHost ? `https://${vercelHost}` : '')).replace(/\/+$/, '')
+  return {
+    name: 'vrush-site-url',
+    transformIndexHtml: (html) => html.replaceAll('__SITE_URL__', site),
+  }
+}
+
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   envDir: resolveEnvDir(),
-  plugins: [react()],
+  plugins: [react(), siteUrlPlugin(mode)],
   server: {
     proxy: {
       '/api': {
@@ -34,4 +48,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

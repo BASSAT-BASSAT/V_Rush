@@ -6,19 +6,23 @@ import json
 import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from app.auth_deps import require_user
 from app.config import settings
 from app.cv_ops.registry import list_ops_public
 from app.processing.io_image import ImageDecodeError
 from app.schemas import OpInfo, OpsListResponse, ProcessResponse
+from app.services.guardrails import enforce_rate_limit, pipeline_cache_key, process_cache
 from app.services.vision import run_pipeline_bytes
 
 # Routes are defined without ``/api`` in the path; ``main`` mounts this router twice:
 # ``prefix="/api"`` → ``/api/ops`` (browser, local dev behind proxy)
 # ``prefix=""``     → ``/ops`` (Vercel Services often forwards the path *after* ``/api`` only)
 router = APIRouter(tags=["cv"])
+
+# Model-backed ops get a tighter rate-limit bucket than classical OpenCV steps.
+ML_OP_IDS = frozenset({"yolo26_detect", "mobile_sam"})
 
 
 @router.get("/health")
@@ -79,23 +83,46 @@ def get_capabilities(_user_id: str = Depends(require_user)) -> dict[str, Any]:
 
 @router.post("/process", response_model=ProcessResponse)
 async def process_image(
-    _user_id: str = Depends(require_user),
+    response: Response,
+    user_id: str = Depends(require_user),
     file: UploadFile = File(...),
     pipeline: str = Form(default="[]"),
+    step_previews: bool = Form(default=False),
 ) -> ProcessResponse:
     try:
         raw_steps: list[dict[str, Any]] = json.loads(pipeline)
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=400, detail=f"Invalid pipeline JSON: {e}") from e
 
+    uses_ml = isinstance(raw_steps, list) and any(
+        isinstance(step, dict) and step.get("op") in ML_OP_IDS for step in raw_steps
+    )
+    enforce_rate_limit("process_ml" if uses_ml else "process", user_id)
+
     data = await file.read()
+    filename = file.filename or "image.png"
+    content_type = file.content_type or "image/png"
+    cache_key = pipeline_cache_key(
+        data, raw_steps, step_previews=step_previews, filename=filename, content_type=content_type
+    )
+    cached = process_cache.get(cache_key)
+    if cached is not None:
+        response.headers["X-VRush-Cache"] = "hit"
+        return cached.model_copy(update={"cached": True})
     try:
-        return run_pipeline_bytes(
+        result = run_pipeline_bytes(
             data,
             raw_steps,
-            filename=file.filename or "image.png",
-            content_type=file.content_type or "image/png",
+            filename=filename,
+            content_type=content_type,
+            step_previews=step_previews,
         )
+        response.headers["X-VRush-Cache"] = "miss"
+        size = len(result.image_base64) + len(result.sam_mask_png_base64 or "") + len(
+            result.sam_subject_png_base64 or ""
+        ) + sum(len(d.thumbnail_base64 or "") for d in result.step_diagnostics)
+        process_cache.put(cache_key, result, size)
+        return result
     except (ImageDecodeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except RuntimeError as e:
