@@ -56,9 +56,10 @@ jobs:
         run: python -m ruff check app tests
 
   vercel-bundle-size:
-    # Vercel's Python functions are capped at 250 MB uncompressed. This installs the
-    # runtime requirements exactly as the Linux build does and fails if
-    # packages + bundled ONNX models get too close to the limit.
+    # Vercel caps Python functions at 500 MB uncompressed (raised from 250 MB). Today the
+    # bundle is ~400 MB (OpenCV ~160, onnxruntime ~75, numpy ~55, ONNX models ~53) and
+    # deploys fine. This installs the runtime requirements as the Linux build does and
+    # fails if a new dependency or model would push it past the limit.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,8 +70,8 @@ jobs:
         run: pip install --no-compile --target /tmp/bundle -r backend/requirements.txt
       - name: Check size budget
         env:
-          LIMIT_MB: "250"
-          WARN_MB: "235"
+          LIMIT_MB: "500"
+          WARN_MB: "460"
         run: |
           deps=$(du -sm /tmp/bundle | cut -f1)
           models=$(du -cm backend/*.onnx | tail -1 | cut -f1)
