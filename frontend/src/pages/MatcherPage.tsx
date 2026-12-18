@@ -14,7 +14,7 @@ import type {
   PreloadedPairState,
 } from '../types/cv'
 import type { AppLayoutOutlet } from '../types/layout'
-import { MotionCountUp, MotionToast } from '../motion'
+import { MotionToast } from '../motion'
 
 const FALLBACK_ALGOS: MatcherAlgoInfo[] = [
   {
@@ -148,6 +148,40 @@ const DEFAULT_OPTS: MatchOptions = {
   overlay_alpha: 0.5,
 }
 
+const MATCH_PRESETS: { id: string; label: string; hint: string; options: MatchOptions }[] = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: 'SIFT · robust geometry',
+    options: DEFAULT_OPTS,
+  },
+  {
+    id: 'fast',
+    label: 'Fast scan',
+    hint: 'ORB · 1k features',
+    options: {
+      ...DEFAULT_OPTS,
+      algo: 'orb',
+      matcher: 'bf',
+      ratio: 0.8,
+      top_n: 35,
+      max_features: 1000,
+    },
+  },
+  {
+    id: 'strict',
+    label: 'Strict geometry',
+    hint: 'SIFT · low noise',
+    options: {
+      ...DEFAULT_OPTS,
+      ratio: 0.68,
+      top_n: 80,
+      max_features: 3500,
+      ransac_thresh: 2.5,
+    },
+  },
+]
+
 type Slot = 'A' | 'B'
 type ResultTab = 'matches' | 'overlay'
 
@@ -179,11 +213,12 @@ function StatCard({ label, value, decimals = 0, suffix = '', hint }: StatCardPro
     <motion.div className="matcher__stat" variants={STAT_CARD_VARIANTS}>
       <span className="matcher__stat-label">{label}</span>
       <span className="matcher__stat-value">
-        {isNumeric ? (
-          <MotionCountUp to={value} decimals={decimals} suffix={suffix} duration={1.0} />
-        ) : (
-          value
-        )}
+        {isNumeric
+          ? `${value.toLocaleString(undefined, {
+              minimumFractionDigits: decimals,
+              maximumFractionDigits: decimals,
+            })}${suffix}`
+          : value}
       </span>
       {hint && <span className="matcher__stat-hint">{hint}</span>}
     </motion.div>
@@ -221,6 +256,17 @@ export function MatcherPage() {
   const [tab, setTab] = useState<ResultTab>('matches')
   const [animKey, setAnimKey] = useState(0)
   const lastDropTarget = useRef<Slot | null>(null)
+  const resultRef = useRef<HTMLElement | null>(null)
+  const reducedMotion = useReducedMotion()
+
+  // The result renders below the controls; bring it into view so a run never looks like a no-op.
+  useEffect(() => {
+    if (animKey === 0) return
+    resultRef.current?.scrollIntoView({
+      behavior: reducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }, [animKey, reducedMotion])
 
   // ----- backend capabilities (which detectors are actually live) ---------
   const [caps, setCaps] = useState<MatcherCapabilities | null>(null)
@@ -341,6 +387,33 @@ export function MatcherPage() {
     document.body.removeChild(a)
   }, [matchSrc, opts.algo, opts.matcher])
 
+  const downloadReport = useCallback(() => {
+    if (!result) return
+    const report = {
+      schema: 'vrush-matcher-report-v1',
+      created_at: new Date().toISOString(),
+      inputs: {
+        a: fileA ? { name: fileA.name, size: fileA.size, type: fileA.type } : null,
+        b: fileB ? { name: fileB.name, size: fileB.size, type: fileB.type } : null,
+      },
+      options: opts,
+      stats: result.stats,
+      homography: result.homography,
+      warnings: result.warnings,
+      output: { width: result.width, height: result.height, mime: result.mime },
+    }
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `v-rush-match-report-${opts.algo}-${opts.matcher}.json`
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }, [fileA, fileB, opts, result])
+
   const onDrop = (slot: Slot) => (file: File) => {
     lastDropTarget.current = slot
     if (slot === 'A') setFileA(file)
@@ -351,13 +424,11 @@ export function MatcherPage() {
     <div className="matcher">
       <header className="matcher__hero">
         <span className="matcher__eyebrow">Local feature matchers</span>
-        <h1 className="matcher__title">
-          See how <span className="matcher__title-accent">two images line up</span>
-        </h1>
+        <h1 className="matcher__title">Feature matcher</h1>
         <p className="matcher__lede">
-          Drop two pictures. Pick a detector — SIFT, ORB, AKAZE, BRISK — then watch their
-          keypoints find each other across both frames. Run RANSAC to keep only the
-          geometrically consistent matches and warp one image onto the other.
+          Load two views of the same scene, pick a detector (SIFT, ORB, AKAZE or BRISK), and
+          compare keypoint correspondences. RANSAC keeps only geometrically consistent matches
+          and can warp image A onto image B.
         </p>
       </header>
 
@@ -422,6 +493,27 @@ export function MatcherPage() {
           <span className="dock-panel__dot dock-panel__dot--violet" />
           Detector & matcher
         </h2>
+
+        <div className="matcher__group">
+          <div className="matcher__group-row">
+            <p className="matcher__group-label">Parameter presets</p>
+            <span className="matcher__group-hint">Start point only—every value remains editable.</span>
+          </div>
+          <div className="matcher__presets" role="group" aria-label="Matcher parameter presets">
+            {MATCH_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="matcher__preset"
+                onClick={() => setOpts({ ...preset.options })}
+                disabled={loading}
+              >
+                <span>{preset.label}</span>
+                <small>{preset.hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="matcher__group">
           <div className="matcher__group-row">
@@ -634,6 +726,7 @@ export function MatcherPage() {
         {result && (
         <motion.section
           key={animKey}
+          ref={resultRef}
           className="matcher__result dock-panel"
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
@@ -667,10 +760,7 @@ export function MatcherPage() {
 
           <div className="matcher__canvas" key={animKey}>
             {tab === 'matches' && matchSrc && (
-              <>
-                <img src={matchSrc} alt="Matches" className="matcher__canvas-img" />
-                <span className="matcher__sweep" aria-hidden />
-              </>
+              <img src={matchSrc} alt="Matches" className="matcher__canvas-img" />
             )}
             {tab === 'overlay' && overlaySrc && (
               <img src={overlaySrc} alt="Warped overlay" className="matcher__canvas-img" />
@@ -736,6 +826,9 @@ export function MatcherPage() {
                 Download PNG
               </button>
             )}
+            <button type="button" className="btn btn--ghost" onClick={downloadReport}>
+              Download run report
+            </button>
           </div>
         </motion.section>
       )}

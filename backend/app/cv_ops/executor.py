@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Any
 
 import cv2
@@ -24,6 +25,7 @@ class ExecutionResult:
     sam_mask_u8: np.ndarray | None = None
     # BGR image fed into the last mobile_sam step (for client-side mask refine compose).
     sam_subject_bgr: np.ndarray | None = None
+    step_diagnostics: list[dict[str, Any]] = field(default_factory=list)
 
 
 def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> ExecutionResult:
@@ -33,9 +35,12 @@ def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> Execution
     detections: list[dict[str, Any]] = []
     sam_mask_u8: np.ndarray | None = None
     sam_subject_bgr: np.ndarray | None = None
+    step_diagnostics: list[dict[str, Any]] = []
 
-    for op_id, params in validated.steps:
+    for index, (op_id, params) in enumerate(validated.steps):
         spec = OPERATIONS[op_id]
+        input_shape = [int(value) for value in out.shape]
+        started = perf_counter()
         if op_id == "yolo26_detect":
             out, step_det = yolo26_detect_step(out, params)
             detections = step_det
@@ -52,6 +57,16 @@ def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> Execution
             out = np.clip(out, 0, 255).astype(np.uint8)
         if out.ndim == 2:
             out = cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
+        step_diagnostics.append(
+            {
+                "index": index,
+                "op": op_id,
+                "elapsed_ms": round((perf_counter() - started) * 1000, 3),
+                "input_shape": input_shape,
+                "output_shape": [int(value) for value in out.shape],
+                "output_kind": spec.output_kind,
+            }
+        )
 
     return ExecutionResult(
         image_bgr=out,
@@ -60,4 +75,5 @@ def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> Execution
         detections=detections,
         sam_mask_u8=sam_mask_u8,
         sam_subject_bgr=sam_subject_bgr,
+        step_diagnostics=step_diagnostics,
     )

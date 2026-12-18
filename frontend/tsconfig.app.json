@@ -6,6 +6,7 @@
     "module": "esnext",
     "types": ["vite/client"],
     "skipLibCheck": true,
+    "paths": { "@bpinternal/shared": ["./src/types/bpinternal-shared.d.ts"] },
 
     /* Bundler mode */
     "moduleResolution": "bundler",

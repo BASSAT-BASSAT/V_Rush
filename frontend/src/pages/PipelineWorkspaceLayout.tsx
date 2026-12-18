@@ -7,16 +7,19 @@ import { bboxToCropFraction } from '../lib/bboxCrop'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { pipelineToPython } from '../lib/pipelineToPython'
 import { recordCodeExport, recordStudioImageUpload } from '../lib/recordCodeExport'
-import { parseSamParamsJson } from '../lib/samParams'
+import { clamp01, emitSamParamsJson, parseSamParamsJson } from '../lib/samParams'
 import { dataUrlToVrushDownloadFile } from '../lib/samMaskCompose'
 import { BeforeAfter } from '../components/BeforeAfter'
+import { BatchRunner } from '../components/BatchRunner'
 import { DatasetTray } from '../components/DatasetTray'
 import { FileDrop } from '../components/FileDrop'
 import { FlyToStack, type FlyToStackHandle } from '../components/FlyToStack'
 import { HistogramPanel } from '../components/HistogramPanel'
 import { OpPalette } from '../components/OpPalette'
 import { PipelineStack } from '../components/PipelineStack'
+import { RecipePanel } from '../components/RecipePanel'
 import { computeImageStats } from '../lib/imageStats'
+import { rememberLastSession, restoreLastSession } from '../lib/recipeStorage'
 import { MotionToast } from '../motion'
 import type { DetectionItem, ImageStats, OpInfo, PipelineStepUI, ProcessResponse } from '../types/cv'
 import type { AppLayoutOutlet } from '../types/layout'
@@ -60,6 +63,7 @@ export function PipelineWorkspaceLayout() {
   const [flashKey, setFlashKey] = useState<string | null>(null)
   const [runningIdx, setRunningIdx] = useState<number | null>(null)
   const flyRef = useRef<FlyToStackHandle | null>(null)
+  const sessionRestored = useRef(false)
   const [clientBeforeStats, setClientBeforeStats] = useState<ImageStats | null>(null)
   const [histogramOpen, setHistogramOpen] = useState<boolean>(() => {
     try {
@@ -84,6 +88,29 @@ export function PipelineWorkspaceLayout() {
 
   const opsById = useMemo(() => new Map(ops.map((o) => [o.id, o])), [ops])
 
+  useEffect(() => {
+    if (sessionRestored.current || ops.length === 0) return
+    sessionRestored.current = true
+    const restored = restoreLastSession(new Set(ops.map((op) => op.id)))
+    if (restored.length > 0) {
+      setSteps(restored)
+      setWorkspaceTab('pipeline')
+      setCopyNotice({ kind: 'ok', text: `Restored ${restored.length} step${restored.length === 1 ? '' : 's'} from your last session.` })
+    }
+  }, [ops])
+
+  useEffect(() => {
+    if (!sessionRestored.current) return
+    const timer = window.setTimeout(() => {
+      try {
+        rememberLastSession(steps)
+      } catch {
+        // Storage can be blocked; the active workspace still remains usable.
+      }
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [steps])
+
   const hasYoloStep = useMemo(() => steps.some((s) => s.op === 'yolo26_detect'), [steps])
 
   const samStepHandle = useMemo(() => {
@@ -101,12 +128,17 @@ export function PipelineWorkspaceLayout() {
     return parseSamParamsJson(samStepHandle.paramsJson).output
   }, [samStepHandle])
 
+  /** Bumped when a SAM prompt changes in the preview; an effect below re-runs the pipeline. */
+  const [samRunRequest, setSamRunRequest] = useState(0)
+  const samRunDone = useRef(0)
+
   const onChangeSamParams = useCallback(
-    (json: string) => {
+    (json: string, runNow?: boolean) => {
       if (!samStepHandle) return
       setSteps((prev) =>
         prev.map((s) => (s.key === samStepHandle.key ? { ...s, paramsJson: json } : s)),
       )
+      if (runNow) setSamRunRequest((n) => n + 1)
     },
     [samStepHandle],
   )
@@ -220,22 +252,40 @@ export function PipelineWorkspaceLayout() {
     })
   }, [steps])
 
+  const parsedPipeline = useMemo(() => {
+    try {
+      return parseSteps()
+    } catch {
+      return []
+    }
+  }, [parseSteps])
+
   const run = useCallback(async () => {
     if (!file) return
     setLoadingRun(true)
     setProcError(null)
     setCopyNotice(null)
-    setResult(null)
     try {
       const pipeline = parseSteps()
       const res = await processImage(file, pipeline, accessToken)
       setResult(res)
     } catch (e) {
+      setResult(null)
       setProcError(e instanceof Error ? e.message : 'Process failed')
     } finally {
       setLoadingRun(false)
     }
   }, [file, parseSteps, accessToken])
+
+  // Click-to-segment: re-run shortly after the last prompt change; waits for an in-flight run.
+  useEffect(() => {
+    if (loadingRun || samRunRequest === samRunDone.current) return
+    const t = window.setTimeout(() => {
+      samRunDone.current = samRunRequest
+      void run()
+    }, 250)
+    return () => window.clearTimeout(t)
+  }, [samRunRequest, loadingRun, run])
 
   const onMove = useCallback((key: string, dir: -1 | 1) => {
     setSteps((prev) => {
@@ -314,6 +364,57 @@ export function PipelineWorkspaceLayout() {
     }
   }, [parseSteps, accessToken])
 
+  const downloadRunManifest = useCallback(async () => {
+    if (!file || !result) return
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+      const inputSha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      const manifest = {
+        schema: 'vrush-run-v1',
+        created_at: new Date().toISOString(),
+        input: {
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          sha256: inputSha256,
+        },
+        recipe: parseSteps(),
+        output: {
+          width: result.width,
+          height: result.height,
+          mime: result.mime,
+          last_output_kind: result.last_output_kind,
+        },
+        warnings: result.warnings,
+        statistics: {
+          before: result.before_stats ?? null,
+          after: result.after_stats ?? null,
+        },
+        capabilities: {
+          yolo26: steps.some((step) => step.op === 'yolo26_detect'),
+          mobile_sam: steps.some((step) => step.op === 'mobile_sam'),
+        },
+        generated_python: {
+          available: true,
+          limitations: 'Model-backed steps require their Python packages and model weights separately.',
+        },
+      }
+      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${file.name.replace(/\.[^/.]+$/, '') || 'run'}.vrush-manifest.json`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      setCopyNotice({ kind: 'ok', text: 'Downloaded a reproducible run manifest with the input SHA-256.' })
+    } catch (error) {
+      setCopyNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Manifest export failed.' })
+    }
+  }, [file, parseSteps, result, steps])
+
   const addCropFromDetection = useCallback(
     (d: DetectionItem) => {
       const crop = opsById.get('crop_fraction')
@@ -330,6 +431,32 @@ export function PipelineWorkspaceLayout() {
       setWorkspaceTab('pipeline')
     },
     [opsById, result],
+  )
+
+  /** Prompt MobileSAM with a detection box (adds the SAM step if the stack has none) and re-run. */
+  const segmentDetection = useCallback(
+    (d: DetectionItem) => {
+      if (!result || result.width < 1 || result.height < 1) return
+      const box = {
+        prompt_type: 'box' as const,
+        box_x1_frac: clamp01(d.bbox[0] / result.width),
+        box_y1_frac: clamp01(d.bbox[1] / result.height),
+        box_x2_frac: clamp01(d.bbox[2] / result.width),
+        box_y2_frac: clamp01(d.bbox[3] / result.height),
+      }
+      setSteps((prev) => {
+        const i = prev.findIndex((s) => s.op === 'mobile_sam')
+        if (i >= 0) {
+          const json = emitSamParamsJson({ ...parseSamParamsJson(prev[i].paramsJson), ...box })
+          return prev.map((s, j) => (j === i ? { ...s, paramsJson: json } : s))
+        }
+        const sam = opsById.get('mobile_sam')
+        const base = parseSamParamsJson(JSON.stringify(sam?.default_params ?? {}))
+        return [...prev, { key: newKey(), op: 'mobile_sam', paramsJson: emitSamParamsJson({ ...base, ...box }) }]
+      })
+      setSamRunRequest((n) => n + 1)
+    },
+    [result, opsById],
   )
 
   const onApplyRefinedImage = useCallback(
@@ -423,8 +550,8 @@ export function PipelineWorkspaceLayout() {
               )}
             </h2>
             <p className="panel-hint panel-hint--tight">
-              Upload a single image or a whole folder — then click any tile below to load it.
-              Use <strong>Manual Brush</strong> to draw an outline and cut outside or inside (no SAM).
+              Upload a single image or a whole folder — then click any tile below to load it.{' '}
+              <strong>Manual Brush</strong> in the preview cuts out an area by hand.
             </p>
             <FileDrop onFile={assignStudioFile} disabled={loadingRun} />
             <DatasetTray
@@ -433,23 +560,30 @@ export function PipelineWorkspaceLayout() {
               activeFile={file}
               disabled={loadingRun}
             />
+            <BatchRunner
+              pipeline={parsedPipeline}
+              accessToken={accessToken}
+              disabled={loadingRun || parsedPipeline.length === 0}
+            />
           </section>
         </aside>
 
         <main className="app__col app__col--main">
           <section className={`dock-panel dock-panel--main${loadingRun ? ' dock-panel--scanning' : ''}`}>
-            <h2 className="dock-panel__title dock-panel__title--center">
-              <span className="dock-panel__dot dock-panel__dot--violet" />
-              Preview
-            </h2>
-            <div className="pipeline-page__meta">
-              <span className="chip">{steps.length} steps</span>
-              {loadingRun && (
-                <span className="chip chip--accent pipeline-page__running" role="status">
-                  <span className="pipeline-page__running-dot" aria-hidden />
-                  Running pipeline…
-                </span>
-              )}
+            <div className="pipeline-page__head">
+              <h2 className="dock-panel__title">
+                <span className="dock-panel__dot dock-panel__dot--violet" />
+                Preview
+              </h2>
+              <div className="pipeline-page__meta">
+                <span className="chip">{steps.length} steps</span>
+                {loadingRun && (
+                  <span className="chip chip--accent pipeline-page__running" role="status">
+                    <span className="pipeline-page__running-dot" aria-hidden />
+                    Running pipeline…
+                  </span>
+                )}
+              </div>
             </div>
             <BeforeAfter
               beforeUrl={beforeUrl}
@@ -541,9 +675,38 @@ export function PipelineWorkspaceLayout() {
                   <button type="button" className="export-menu__item" disabled={steps.length === 0} onClick={downloadPythonFile}>
                     Download .py
                   </button>
+                  <button
+                    type="button"
+                    className="export-menu__item"
+                    disabled={!result || !file}
+                    onClick={() => void downloadRunManifest()}
+                  >
+                    Download run manifest
+                  </button>
                 </div>
               </details>
             </div>
+
+            {result?.step_diagnostics && result.step_diagnostics.length > 0 && (
+              <details className="step-diagnostics">
+                <summary>
+                  Step diagnostics
+                  <span>
+                    {result.step_diagnostics.reduce((total, step) => total + step.elapsed_ms, 0).toFixed(1)} ms total
+                  </span>
+                </summary>
+                <ol>
+                  {result.step_diagnostics.map((diagnostic) => (
+                    <li key={`${diagnostic.index}-${diagnostic.op}`}>
+                      <span className="step-diagnostics__index">{diagnostic.index + 1}</span>
+                      <strong>{opsById.get(diagnostic.op)?.label ?? diagnostic.op}</strong>
+                      <code>{diagnostic.input_shape.slice(0, 2).join('×')} → {diagnostic.output_shape.slice(0, 2).join('×')}</code>
+                      <span>{diagnostic.elapsed_ms.toFixed(2)} ms</span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
 
             {detections.length > 0 && (
               <div className="detections-panel">
@@ -567,6 +730,17 @@ export function PipelineWorkspaceLayout() {
                       >
                         Use bbox for crop
                       </button>
+                      {mode === 'ml' && opsById.has('mobile_sam') && d.label !== 'sam-mask' && (
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          disabled={loadingRun}
+                          onClick={() => segmentDetection(d)}
+                          title="Use this box as the MobileSAM prompt and run"
+                        >
+                          Segment
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -640,10 +814,8 @@ export function PipelineWorkspaceLayout() {
                     you stack above them. Switch to{' '}
                     <Link to="/studio">Local</Link> for filtering, edges, morphology, and K-Means / Watershed / GrabCut.
                     {' '}
-                    Use <strong>Manual Brush</strong> in the preview to draw an outline and cut outside or inside (no SAM). After MobileSAM, use{' '}
-                    <strong>Manual segmentation (after SAM)</strong>: draw a black loop, then{' '}
-                    <strong>Cut outside line</strong> or <strong>Cut inside line</strong> to trim the mask;{' '}
-                    <strong>Use as source</strong> continues with the refined result (same file extension as your upload).
+                    With MobileSAM, click the object in <strong>Before</strong> and the mask updates on its own;
+                    draw a loop on <strong>After</strong> to refine it.
                   </p>
                 )}
                 {hasYoloStep && (
@@ -671,6 +843,16 @@ export function PipelineWorkspaceLayout() {
                     {mathOpen ? 'Hide math' : 'Show math'}
                   </button>
                 </div>
+                <RecipePanel
+                  steps={steps}
+                  ops={ops}
+                  disabled={loadingRun}
+                  onLoad={(next) => {
+                    setSteps(next)
+                    setFlashKey(next.at(-1)?.key ?? null)
+                  }}
+                  onNotice={(kind, text) => setCopyNotice({ kind, text })}
+                />
                 <PipelineStack
                   steps={steps}
                   opsById={opsById}

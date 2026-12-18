@@ -53,6 +53,15 @@ class ImageStats(BaseModel):
     height: int
 
 
+class StepDiagnostic(BaseModel):
+    index: int
+    op: str
+    elapsed_ms: float
+    input_shape: list[int]
+    output_shape: list[int]
+    output_kind: str
+
+
 class ProcessResponse(BaseModel):
     image_base64: str
     mime: str = "image/png"
@@ -67,6 +76,7 @@ class ProcessResponse(BaseModel):
     # Present when the pipeline included mobile_sam: PNG grayscale mask + BGR subject image (same size).
     sam_mask_png_base64: str | None = None
     sam_subject_png_base64: str | None = None
+    step_diagnostics: list[StepDiagnostic] = Field(default_factory=list)
 
 
 # =========================
@@ -188,6 +198,19 @@ class AnnotationBoxIn(BaseModel):
     caption: str = ""
 
 
+class AnnotationSegmentationIn(BaseModel):
+    id: str
+    className: str
+    reidId: str | None = None
+    polygons: list[list[list[float]]] = Field(default_factory=list)
+    maskDataUrl: str | None = None
+    source: str = Field(default="polygon", description="mobile_sam | polygon | brush")
+    caption: str = ""
+    color: str = "#62d7e9"
+    visible: bool = True
+    locked: bool = False
+
+
 class AnnotatedFrameIn(BaseModel):
     frameIndex: int
     timestampSec: float
@@ -197,6 +220,9 @@ class AnnotatedFrameIn(BaseModel):
     )
     mime: str = "image/jpeg"
     boxes: list[AnnotationBoxIn] = Field(default_factory=list)
+    segmentations: list[AnnotationSegmentationIn] = Field(default_factory=list)
+    caption: str = ""
+    tags: list[str] = Field(default_factory=list)
 
 
 class ReIdIdentityIn(BaseModel):
@@ -208,6 +234,7 @@ class ReIdIdentityIn(BaseModel):
 
 
 class AnnotationProjectPayload(BaseModel):
+    schemaVersion: int = 2
     id: str
     videoName: str
     width: int
@@ -215,6 +242,8 @@ class AnnotationProjectPayload(BaseModel):
     durationSec: float = 0.0
     sampleFps: float = 1.0
     targetClasses: list[str] = Field(default_factory=list)
+    imageCaption: str = ""
+    tags: list[str] = Field(default_factory=list)
     identities: dict[str, ReIdIdentityIn] = Field(default_factory=dict)
     frames: list[AnnotatedFrameIn] = Field(default_factory=list)
     updatedAt: str | None = None
@@ -225,6 +254,7 @@ class AnnotationProjectSummary(BaseModel):
     videoName: str
     frameCount: int
     boxCount: int
+    segmentationCount: int = 0
     identityCount: int
     updatedAt: str | None = None
 

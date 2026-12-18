@@ -8,7 +8,8 @@
 
 Build, inspect, compare, and export image-processing experiments from the browser.
 V-Rush brings classical OpenCV operations, ONNX inference, feature matching,
-**video Re-ID annotation**, and visual diagnostics into one research-oriented workspace.
+**image and video annotation**, MCP agent access, and visual diagnostics into one
+research-oriented workspace.
 
 <p>
   <a href="https://v-rush.vercel.app/">Live demo</a> ·
@@ -19,11 +20,11 @@ V-Rush brings classical OpenCV operations, ONNX inference, feature matching,
 </p>
 
 [![DOI](https://zenodo.org/badge/1211194989.svg)](https://doi.org/10.5281/zenodo.23137374)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: All rights reserved](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey.svg)](LICENSE)
 [![Frontend: React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61dafb.svg)](frontend/)
 [![Backend: FastAPI](https://img.shields.io/badge/backend-FastAPI-009688.svg)](backend/)
 
-**Authors:** Mohamed ElBassat · Rokayya Aly · Seifeldin Elkerdany
+**Authors:** Mohamed ElBassat · Rokayya Aly
 
 </div>
 
@@ -42,12 +43,12 @@ features, and available model operations depend on the production configuration.
 V-Rush is a browser-based computer-vision laboratory for the part of the workflow
 that usually gets buried under boilerplate:
 
-1. Load an image — or a video clip for person-centric labeling.
+1. Load an image or video clip.
 2. Compose an ordered sequence of operations.
 3. Run the pipeline and inspect the result.
 4. Compare the original and transformed images.
 5. Examine histograms, statistics, detections, and warnings.
-6. Export the experiment as Python, JSON, or a **Re-ID annotation ZIP**.
+6. Export the experiment as Python, JSON, or a multi-format **annotation ZIP**.
 
 It is designed for learning, rapid prototyping, research demonstrations, and
 reproducible experimentation. The interface makes each transformation visible while
@@ -102,23 +103,23 @@ Drop in two images and compare them with local feature methods:
 The matcher helps visualize which correspondences are geometrically consistent rather
 than treating every descriptor match as reliable.
 
-### Annotate — video Re-ID labeling
+### Annotate — image and video labeling
 
-Open **[`/annotate`](https://v-rush.vercel.app/annotate)** to turn clips into structured
-person tracks for retrieval, training, or downstream captioning workflows.
+Open **[`/annotate`](https://v-rush.vercel.app/annotate)** to label still images or
+sampled video frames for training, retrieval, and captioning workflows.
 
 <table>
   <tr>
     <td width="50%">
       <strong>In the browser</strong><br>
-      Upload a video, sample frames client-side, pre-label with YOLO26, draw or refine
-      boxes, assign per-person colors, and write <em>one caption per Re-ID</em>.
+      Upload an image or video, pre-label boxes with YOLO26, draw polygon or brush
+      masks, refine with MobileSAM, and organize box, segmentation, caption, and
+      identity layers.
     </td>
     <td width="50%">
       <strong>Export package</strong><br>
-      Download a ZIP with full frames, YOLO sidecar labels, <code>annotations.json</code>,
-      <code>identities.json</code>, and <code>reid_index.json</code> (frame paths + bboxes
-      per identity for cropping).
+      Download schema-rich V-Rush JSON, COCO boxes and polygons, YOLO box and
+      segmentation labels, class metadata, captions, identities, masks, and source frames.
     </td>
   </tr>
   <tr>
@@ -136,14 +137,20 @@ person tracks for retrieval, training, or downstream captioning workflows.
   </tr>
 </table>
 
-**ZIP layout (`vrush-reid-v1`):**
+**ZIP layout (`vrush-annotation-v2`):**
 
 ```text
-annotations.json    # frames, boxes (bbox + reidId), identities
-identities.json     # per-person color, display name, caption
-reid_index.json     # caption + instances[] for crop / retrieval pipelines
+annotations.json    # lossless v2 boxes, masks, captions, tags, identities
+coco.json           # COCO boxes and polygon segmentations
+captions.json       # project, frame, object, and segment captions
+identities.json     # optional cross-frame identity tracks
+reid_index.json     # identity instances for crop / retrieval pipelines
 frames/             # sampled JPEGs
-labels/             # YOLO-normalized boxes (class only)
+labels/             # YOLO-normalized boxes
+segments/           # YOLO-normalized polygons
+masks/              # binary/raster segmentation masks
+classes.txt
+data.yaml
 ```
 
 Caption-to-person video retrieval is a natural next step: crop from `reid_index.json`,
@@ -155,6 +162,63 @@ The optional application layer provides Supabase email authentication, profile d
 usage logging, and Kaggle dataset integration. These services are not required for
 the core CV-only demo.
 
+### Agent access with MCP
+
+V-Rush exposes the same validated vision and annotation operations to agents through
+hosted Streamable HTTP and local stdio transports. In Profile → **Agent access**, create
+a revocable token and grant only the needed scopes:
+
+- `tools:read`
+- `vision:run`
+- `annotations:write`
+- `exports:read`
+
+Hosted clients connect to `https://v-rush.vercel.app/api/mcp` and send
+`Authorization: Bearer vrush_pat_…`. A representative Cursor/Claude-compatible entry is:
+
+```json
+{
+  "mcpServers": {
+    "v-rush": {
+      "url": "https://v-rush.vercel.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${VRUSH_AGENT_TOKEN}" }
+    }
+  }
+}
+```
+
+For local stdio, run the backend environment with:
+
+```json
+{
+  "mcpServers": {
+    "v-rush-local": {
+      "command": "python",
+      "args": ["-m", "app.mcp.stdio"],
+      "cwd": "/absolute/path/to/V_Rush/backend",
+      "env": {
+        "VRUSH_AGENT_TOKEN": "${VRUSH_AGENT_TOKEN}",
+        "VRUSH_MCP_ALLOWED_ROOTS": "/absolute/path/to/allowed/images"
+      }
+    }
+  }
+}
+```
+
+Agents upload capped JPEG/PNG/WebP bytes and receive private `vrush://assets/{id}`
+handles with a 24-hour TTL. Hosted tools never accept arbitrary HTTP URLs. Local file
+ingestion is available only under explicit `VRUSH_MCP_ALLOWED_ROOTS`. Rotate a token by
+creating a replacement in Profile, updating the client, then revoking the old token.
+
+Representative annotation flow for agents:
+
+1. `upload_asset` → private `vrush://assets/{id}` handle (or `ingest_local_asset` on stdio)
+2. `detect_boxes` / `segment_image` against that handle
+3. `create_annotation_project` / `update_annotation_project` with schemaVersion `2`
+4. `export_annotation_project` for a V-Rush JSON export package
+
+Resource reads on `vrush://assets/{id}` return metadata only; vision tools load the pixels.
+
 ## Architecture
 
 ```mermaid
@@ -162,7 +226,9 @@ flowchart LR
     U[Browser user] --> FE[React + TypeScript + Vite]
     FE --> API[FastAPI API]
     FE --> IDB[IndexedDB projects]
-    FE --> ZIP[Re-ID ZIP export]
+    FE --> ZIP[Annotation ZIP export]
+    A[MCP agents] --> MCP["/api/mcp + stdio"]
+    MCP --> API
     API --> V[Pipeline validation]
     V --> CV[OpenCV operations]
     V --> ONNX[ONNX Runtime models]
@@ -200,7 +266,7 @@ V_Rush/
 ├── docs/                      Production and deployment documentation
 ├── CITATION.cff              Machine-readable citation metadata
 ├── .zenodo.json               Zenodo metadata
-└── LICENSE                    MIT license
+└── LICENSE                    All rights reserved (source-available)
 ```
 
 ## Quick start
@@ -286,6 +352,14 @@ Important production settings include:
 | `VITE_SUPABASE_URL` | Public Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | Public Supabase anonymous key |
 | `SUPABASE_JWT_SECRET` | Backend token verification secret; server-side only |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only access for hashed agent tokens and private MCP assets |
+| `AGENT_TOKEN_PEPPER` | Optional dedicated HMAC pepper for stored token hashes |
+| `AGENT_DAILY_QUOTA` | Atomic daily request limit per agent user (default `1000`) |
+| `PUBLIC_API_URL` | Public API origin used in MCP protected-resource metadata |
+| `MCP_ALLOWED_HOSTS` | Comma-separated Host allowlist for DNS-rebinding protection |
+| `MCP_ALLOWED_ORIGINS` | Comma-separated Origin allowlist for hosted MCP |
+| `VRUSH_AGENT_TOKEN` | Personal agent token used by local stdio |
+| `VRUSH_MCP_ALLOWED_ROOTS` | Path-separated allowlist for local stdio file ingestion |
 | `CORS_ORIGINS` | Comma-separated frontend origins allowed by the API |
 | `KERNELLAB_AUTH_DISABLED` | Local/demo-only switch to disable API auth |
 | `ENABLE_LOCAL_ANNOTATIONS` | When `1`, allow saving annotation projects under `backend/annotations/` |
@@ -302,7 +376,7 @@ encoder and decoder files are optional because of their size; follow
 [`backend/scripts/export_mobile_sam.py`](backend/scripts/export_mobile_sam.py) before
 enabling MobileSAM in a deployment.
 
-V-Rush source code and documentation are released under the MIT License. Third-party
+V-Rush source code and documentation are proprietary (see [LICENSE](LICENSE)). Third-party
 libraries, model weights, datasets, and generated assets may have separate licenses.
 Review upstream terms before redistribution or commercial use. V-Rush does not claim
 ownership of third-party model weights.
@@ -328,6 +402,10 @@ cd frontend
 npm run build
 npm run lint
 ```
+
+## Acknowledgments
+
+Thanks to Seifeldin Elkerdany for early testing.
 
 ## Citation
 
@@ -364,18 +442,18 @@ without independent evaluation.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please include:
-
-- Reproducible steps
-- Expected and actual behavior
-- Relevant operation parameters
-- Sample inputs only when redistribution is permitted
-
-Do not commit credentials, `.env` files, private datasets, personal documents, or
-proprietary model weights.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
+it explains how to submit a change and the contributor agreement that applies to
+every pull request.
 
 ## License
 
-The V-Rush source code is available under the [MIT License](LICENSE). This license
-applies to the project code and documentation unless a file or dependency states
-otherwise.
+Copyright © 2026 Mohamed ElBassat and Rokayya Aly. All rights reserved.
+
+The source is public so it can be read and reviewed, but it is not open source. You
+may view it and fork it on GitHub to prepare a contribution; any other use (copying,
+reuse in other projects, redistribution, hosting or commercial use) needs written
+permission. See [LICENSE](LICENSE) and contact mohamed77bassat@gmail.com.
+
+Versions published before this change under the MIT License remain MIT for those
+versions only.

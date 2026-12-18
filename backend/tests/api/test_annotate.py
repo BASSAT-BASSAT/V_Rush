@@ -67,6 +67,7 @@ def test_annotate_local_save_list_delete(png_bytes_simple: bytes, tmp_path: Path
 
     b64 = base64.b64encode(png_bytes_simple).decode("ascii")
     payload = {
+        "schemaVersion": 2,
         "id": "test-proj-1",
         "videoName": "clip.mp4",
         "width": 64,
@@ -74,6 +75,8 @@ def test_annotate_local_save_list_delete(png_bytes_simple: bytes, tmp_path: Path
         "durationSec": 1.0,
         "sampleFps": 1.0,
         "targetClasses": ["person"],
+        "imageCaption": "Warehouse aisle",
+        "tags": ["indoor"],
         "identities": {
             "person_1": {
                 "id": "person_1",
@@ -89,6 +92,8 @@ def test_annotate_local_save_list_delete(png_bytes_simple: bytes, tmp_path: Path
                 "timestampSec": 0.0,
                 "imageBase64": b64,
                 "mime": "image/png",
+                "caption": "Person entering",
+                "tags": ["motion"],
                 "boxes": [
                     {
                         "id": "b1",
@@ -98,6 +103,20 @@ def test_annotate_local_save_list_delete(png_bytes_simple: bytes, tmp_path: Path
                         "confidence": 0.9,
                         "source": "yolo26",
                         "caption": "entering",
+                    }
+                ],
+                "segmentations": [
+                    {
+                        "id": "s1",
+                        "className": "person",
+                        "reidId": "person_1",
+                        "polygons": [[[10.0, 10.0], [40.0, 10.0], [40.0, 40.0], [10.0, 40.0]]],
+                        "maskDataUrl": None,
+                        "source": "polygon",
+                        "caption": "",
+                        "color": "#62d7e9",
+                        "visible": True,
+                        "locked": False,
                     }
                 ],
             }
@@ -114,13 +133,17 @@ def test_annotate_local_save_list_delete(png_bytes_simple: bytes, tmp_path: Path
     assert len(items) == 1
     assert items[0]["id"] == "test-proj-1"
     assert items[0]["boxCount"] == 1
+    assert items[0]["segmentationCount"] == 1
 
     r = client.get("/api/annotate/local/test-proj-1")
     assert r.status_code == 200
     got = r.json()
+    assert got["schemaVersion"] == 2
     assert got["videoName"] == "clip.mp4"
+    assert got["imageCaption"] == "Warehouse aisle"
     assert len(got["frames"]) == 1
     assert got["frames"][0]["imageBase64"]
+    assert len(got["frames"][0]["segmentations"]) == 1
 
     r = client.delete("/api/annotate/local/test-proj-1")
     assert r.status_code == 200

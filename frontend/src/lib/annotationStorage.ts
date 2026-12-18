@@ -1,17 +1,19 @@
 import type {
   AnnotatedFrame,
   AnnotationBox,
+  AnnotationSegmentation,
   ProjectListItem,
   ReIdIdentity,
   VideoAnnotationProject,
 } from '../types/annotate'
 
 const DB_NAME = 'vrush_video_annotations'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE_PROJECTS = 'projects'
 const STORE_FRAMES = 'frameBlobs'
 
 interface StoredProjectMeta {
+  schemaVersion?: number
   id: string
   videoName: string
   width: number
@@ -19,6 +21,8 @@ interface StoredProjectMeta {
   durationSec: number
   sampleFps: number
   targetClasses: string[]
+  imageCaption?: string
+  tags?: string[]
   identities: Record<string, ReIdIdentity>
   updatedAt: string
   frameCount: number
@@ -30,6 +34,9 @@ interface StoredFrameMeta {
   width: number
   height: number
   boxes: AnnotationBox[]
+  segmentations?: AnnotationSegmentation[]
+  caption?: string
+  tags?: string[]
 }
 
 interface StoredProjectRow {
@@ -76,8 +83,36 @@ export function countBoxes(frames: AnnotatedFrame[]): number {
   return frames.reduce((n, f) => n + f.boxes.length, 0)
 }
 
+export function countSegmentations(frames: AnnotatedFrame[]): number {
+  return frames.reduce((n, f) => n + f.segmentations.length, 0)
+}
+
+/** Upgrade legacy box-only projects in memory without losing their Re-ID data. */
+export function migrateAnnotationProject(
+  project: VideoAnnotationProject | (Omit<VideoAnnotationProject, 'schemaVersion' | 'imageCaption' | 'tags'> & {
+    schemaVersion?: number
+    imageCaption?: string
+    tags?: string[]
+  }),
+): VideoAnnotationProject {
+  return {
+    ...project,
+    schemaVersion: 2,
+    imageCaption: project.imageCaption ?? '',
+    tags: project.tags ?? [],
+    frames: project.frames.map((frame) => ({
+      ...frame,
+      boxes: frame.boxes ?? [],
+      segmentations: frame.segmentations ?? [],
+      caption: frame.caption ?? '',
+      tags: frame.tags ?? [],
+    })),
+  }
+}
+
 /** Captions live on Re-ID identities only; merge legacy per-box text once, then clear box fields. */
 export function normalizeProjectCaptions(project: VideoAnnotationProject): VideoAnnotationProject {
+  project = migrateAnnotationProject(project)
   const identities = { ...project.identities }
   for (const frame of project.frames) {
     for (const box of frame.boxes) {
@@ -143,7 +178,8 @@ export function buildReidCropIndex(project: VideoAnnotationProject): Record<stri
 }
 
 function boxForExport(box: AnnotationBox): Omit<AnnotationBox, 'caption'> {
-  const { caption: _omit, ...rest } = box
+  const { caption, ...rest } = box
+  void caption
   return rest
 }
 
@@ -157,6 +193,7 @@ export async function saveProjectToIndexedDb(project: VideoAnnotationProject): P
   }
 
   const meta: StoredProjectMeta = {
+    schemaVersion: 2,
     id: project.id,
     videoName: project.videoName,
     width: project.width,
@@ -164,6 +201,8 @@ export async function saveProjectToIndexedDb(project: VideoAnnotationProject): P
     durationSec: project.durationSec,
     sampleFps: project.sampleFps,
     targetClasses: project.targetClasses,
+    imageCaption: project.imageCaption,
+    tags: project.tags,
     identities: project.identities,
     updatedAt: project.updatedAt,
     frameCount: project.frames.length,
@@ -174,6 +213,9 @@ export async function saveProjectToIndexedDb(project: VideoAnnotationProject): P
     width: f.width,
     height: f.height,
     boxes: f.boxes,
+    segmentations: f.segmentations,
+    caption: f.caption,
+    tags: f.tags,
   }))
   const row: StoredProjectRow = { id: project.id, meta, frames: framesMeta }
 
@@ -239,6 +281,7 @@ export async function listProjectsFromIndexedDb(): Promise<ProjectListItem[]> {
           videoName: d.meta.videoName,
           frameCount: d.meta.frameCount,
           boxCount: d.frames.reduce((n, fr) => n + fr.boxes.length, 0),
+          segmentationCount: d.frames.reduce((n, fr) => n + (fr.segmentations?.length ?? 0), 0),
           identityCount: Object.keys(d.meta.identities).length,
           updatedAt: d.meta.updatedAt,
         })),
@@ -282,6 +325,9 @@ export async function loadProjectFromIndexedDb(projectId: string): Promise<Video
       width: fm.width,
       height: fm.height,
       boxes: fm.boxes,
+      segmentations: fm.segmentations ?? [],
+      caption: fm.caption ?? '',
+      tags: fm.tags ?? [],
     })
   }
   await txDone(tx)
@@ -289,6 +335,7 @@ export async function loadProjectFromIndexedDb(projectId: string): Promise<Video
 
   frames.sort((a, b) => a.frameIndex - b.frameIndex)
   return normalizeProjectCaptions({
+    schemaVersion: 2,
     id: doc.meta.id,
     videoName: doc.meta.videoName,
     width: doc.meta.width,
@@ -296,6 +343,8 @@ export async function loadProjectFromIndexedDb(projectId: string): Promise<Video
     durationSec: doc.meta.durationSec,
     sampleFps: doc.meta.sampleFps,
     targetClasses: doc.meta.targetClasses,
+    imageCaption: doc.meta.imageCaption ?? '',
+    tags: doc.meta.tags ?? [],
     identities: doc.meta.identities,
     frames,
     updatedAt: doc.meta.updatedAt,
@@ -334,6 +383,22 @@ function yoloLine(box: AnnotationBox, classNames: string[], w: number, h: number
   return `${classId} ${cx.toFixed(6)} ${cy.toFixed(6)} ${bw.toFixed(6)} ${bh.toFixed(6)}`
 }
 
+function yoloSegmentationLines(
+  segmentation: AnnotationSegmentation,
+  classNames: string[],
+  width: number,
+  height: number,
+): string[] {
+  const idx = Math.max(0, classNames.indexOf(segmentation.className.toLowerCase()))
+  return segmentation.polygons
+    .filter((ring) => ring.length >= 3)
+    .map((ring) =>
+      `${idx} ${ring
+        .map(([x, y]) => `${(x / width).toFixed(6)} ${(y / height).toFixed(6)}`)
+        .join(' ')}`,
+    )
+}
+
 /** Build export JSON + sidecar files for zip. */
 export async function buildExportFiles(
   project: VideoAnnotationProject,
@@ -342,10 +407,12 @@ export async function buildExportFiles(
   const classSet = new Set<string>()
   for (const f of project.frames) {
     for (const b of f.boxes) classSet.add(b.className.toLowerCase())
+    for (const s of f.segmentations) classSet.add(s.className.toLowerCase())
   }
   const classNames = [...classSet].sort()
 
   const exportDoc = {
+    schemaVersion: 2,
     id: project.id,
     videoName: project.videoName,
     width: project.width,
@@ -353,6 +420,8 @@ export async function buildExportFiles(
     durationSec: project.durationSec,
     sampleFps: project.sampleFps,
     targetClasses: project.targetClasses,
+    imageCaption: project.imageCaption,
+    tags: project.tags,
     identities: project.identities,
     frames: project.frames.map((f) => ({
       frameIndex: f.frameIndex,
@@ -360,16 +429,60 @@ export async function buildExportFiles(
       width: f.width,
       height: f.height,
       boxes: f.boxes.map(boxForExport),
+      segmentations: f.segmentations,
+      caption: f.caption,
+      tags: f.tags,
     })),
     updatedAt: project.updatedAt,
-    exportFormat: 'vrush-reid-v1',
-    captionScope: 'identity',
+    exportFormat: 'vrush-annotation-v2',
+    captionScope: 'project-frame-object-identity',
   }
 
   const files: Record<string, Uint8Array> = {}
   const enc = new TextEncoder()
   files['annotations.json'] = enc.encode(JSON.stringify(exportDoc, null, 2))
   files['identities.json'] = enc.encode(JSON.stringify(project.identities, null, 2))
+  files['captions.json'] = enc.encode(JSON.stringify({
+    project: project.imageCaption,
+    projectTags: project.tags,
+    frames: project.frames.map((frame) => ({
+      frameIndex: frame.frameIndex,
+      caption: frame.caption,
+      tags: frame.tags,
+      objects: frame.boxes
+        .filter((box) => box.caption)
+        .map((box) => ({ id: box.id, caption: box.caption })),
+      segmentations: frame.segmentations
+        .filter((segmentation) => segmentation.caption)
+        .map((segmentation) => ({ id: segmentation.id, caption: segmentation.caption })),
+    })),
+  }, null, 2))
+  files['classes.txt'] = enc.encode(`${classNames.join('\n')}${classNames.length ? '\n' : ''}`)
+  files['data.yaml'] = enc.encode(
+    [
+      'path: .',
+      'train: frames',
+      'val: frames',
+      `nc: ${classNames.length}`,
+      `names: [${classNames.map((name) => JSON.stringify(name)).join(', ')}]`,
+      '',
+    ].join('\n'),
+  )
+  files['EXPORT_ADAPTERS.md'] = enc.encode(
+    [
+      '# V-Rush annotation export',
+      '',
+      '- `annotations.json`: lossless V-Rush annotation project.',
+      '- `labels/`: YOLO normalized bounding-box labels.',
+      '- `segments/`: YOLO normalized polygon segmentation labels.',
+      '- `coco.json`: COCO boxes and polygon segmentations.',
+      '- `classes.txt` and `data.yaml`: explicit class-id mapping for training tools.',
+      '- `reid_index.json`: identity-to-frame crop index with captions.',
+      '',
+      'MOT and CVAT converters should consume `annotations.json` so identity and caption metadata remain available.',
+      '',
+    ].join('\n'),
+  )
   files['reid_index.json'] = enc.encode(
     JSON.stringify(
       {
@@ -381,10 +494,72 @@ export async function buildExportFiles(
     ),
   )
 
+  const categories = classNames.map((name, index) => ({ id: index + 1, name }))
+  const cocoImages = project.frames.map((frame, index) => ({
+    id: index + 1,
+    file_name: `frame_${String(frame.frameIndex).padStart(6, '0')}.jpg`,
+    width: frame.width,
+    height: frame.height,
+    caption: frame.caption,
+  }))
+  let annotationId = 1
+  const cocoAnnotations: Array<Record<string, unknown>> = []
+  project.frames.forEach((frame, framePosition) => {
+    for (const box of frame.boxes) {
+      const [x1, y1, x2, y2] = box.bbox
+      cocoAnnotations.push({
+        id: annotationId++,
+        image_id: framePosition + 1,
+        category_id: Math.max(1, classNames.indexOf(box.className.toLowerCase()) + 1),
+        bbox: [x1, y1, x2 - x1, y2 - y1],
+        area: Math.max(0, (x2 - x1) * (y2 - y1)),
+        iscrowd: 0,
+        caption: box.caption,
+        track_id: box.reidId || null,
+      })
+    }
+    for (const segmentation of frame.segmentations) {
+      const xs = segmentation.polygons.flatMap((ring) => ring.map(([x]) => x))
+      const ys = segmentation.polygons.flatMap((ring) => ring.map(([, y]) => y))
+      if (xs.length === 0 || ys.length === 0) continue
+      const minX = Math.min(...xs)
+      const maxX = Math.max(...xs)
+      const minY = Math.min(...ys)
+      const maxY = Math.max(...ys)
+      cocoAnnotations.push({
+        id: annotationId++,
+        image_id: framePosition + 1,
+        category_id: Math.max(1, classNames.indexOf(segmentation.className.toLowerCase()) + 1),
+        segmentation: segmentation.polygons.map((ring) => ring.flat()),
+        bbox: [minX, minY, maxX - minX, maxY - minY],
+        area: Math.max(0, (maxX - minX) * (maxY - minY)),
+        iscrowd: 0,
+        caption: segmentation.caption,
+        track_id: segmentation.reidId,
+      })
+    }
+  })
+  files['coco.json'] = enc.encode(JSON.stringify({
+    info: { description: 'V-Rush annotation export', version: '2' },
+    images: cocoImages,
+    categories,
+    annotations: cocoAnnotations,
+  }, null, 2))
+
   for (const f of project.frames) {
     const lines = f.boxes.map((b) => yoloLine(b, classNames, f.width, f.height))
     const labelPath = `labels/frame_${String(f.frameIndex).padStart(6, '0')}.txt`
     files[labelPath] = enc.encode(lines.join('\n'))
+    const segmentLines = f.segmentations.flatMap((segmentation) =>
+      yoloSegmentationLines(segmentation, classNames, f.width, f.height),
+    )
+    files[`segments/frame_${String(f.frameIndex).padStart(6, '0')}.txt`] = enc.encode(segmentLines.join('\n'))
+    for (const segmentation of f.segmentations) {
+      if (!segmentation.maskDataUrl) continue
+      const maskBlob = await objectUrlToBlob(segmentation.maskDataUrl)
+      files[`masks/frame_${String(f.frameIndex).padStart(6, '0')}_${segmentation.id}.png`] =
+        new Uint8Array(await maskBlob.arrayBuffer())
+    }
     const blob = await objectUrlToBlob(f.imageUrl)
     const buf = new Uint8Array(await blob.arrayBuffer())
     files[`frames/frame_${String(f.frameIndex).padStart(6, '0')}.jpg`] = buf

@@ -1,0 +1,123 @@
+:root {
+  --vr-space-1: 0.25rem;
+  --vr-space-2: 0.5rem;
+  --vr-space-3: 0.75rem;
+  --vr-space-4: 1rem;
+  --vr-space-5: 1.25rem;
+  --vr-space-6: 1.5rem;
+  --vr-space-8: 2rem;
+  --vr-space-10: 2.5rem;
+  --vr-space-12: 3rem;
+  --vr-space-16: 4rem;
+  --vr-space-20: 5rem;
+
+  --vr-radius-sm: 0.5rem;
+  --vr-radius-md: 0.75rem;
+  --vr-radius-lg: 1rem;
+  --vr-radius-xl: 1.5rem;
+
+  --vr-font-display: 'Manrope', 'Outfit', system-ui, sans-serif;
+  --vr-font-body: 'Manrope', 'Outfit', system-ui, sans-serif;
+  --vr-font-data: 'JetBrains Mono', ui-monospace, monospace;
+
+  --vr-text-xs: 0.75rem;
+  --vr-text-sm: 0.875rem;
+  --vr-text-md: 1rem;
+  --vr-text-lg: 1.125rem;
+  --vr-text-xl: 1.375rem;
+  --vr-text-2xl: clamp(1.75rem, 3vw, 2.5rem);
+  --vr-text-display: clamp(2.75rem, 7vw, 6rem);
+
+  --vr-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --vr-shadow-sm: 0 1px 2px rgba(8, 15, 27, 0.18), 0 8px 22px -18px rgba(8, 15, 27, 0.5);
+  --vr-shadow-lg: 0 18px 60px -30px rgba(8, 15, 27, 0.62);
+}
+
+[data-theme='dark'] {
+  --vr-bg: #071017;
+  --vr-bg-raised: #0c1821;
+  --vr-surface: #10202a;
+  --vr-surface-2: #152a36;
+  --vr-surface-3: #1b3441;
+  --vr-line: #294653;
+  --vr-line-strong: #3a6473;
+  --vr-text: #f2f7f7;
+  --vr-text-muted: #b4c5c8;
+  --vr-text-dim: #849ba1;
+  --vr-accent: #bb9cff;
+  --vr-accent-strong: #d3c4ff;
+  --vr-accent-soft: #2a2344;
+  --vr-cyan: #62d7e9;
+  --vr-cyan-soft: #12363f;
+  --vr-orange: #ffad66;
+  --vr-orange-soft: #422917;
+  --vr-success: #63d6a5;
+  --vr-success-soft: #123a2c;
+  --vr-warning: #f2c461;
+  --vr-warning-soft: #403416;
+  --vr-danger: #ff8c9f;
+  --vr-danger-soft: #431e27;
+  --vr-focus: #91e9f4;
+  --vr-selection: #513e80;
+  --vr-canvas: #050b10;
+  --vr-shell-rail: #0a151d;
+  --vr-shell-top: rgba(7, 16, 23, 0.9);
+}
+
+[data-theme='light'] {
+  --vr-bg: #edf2f0;
+  --vr-bg-raised: #f8faf8;
+  --vr-surface: #ffffff;
+  --vr-surface-2: #f2f6f4;
+  --vr-surface-3: #e5eeea;
+  --vr-line: #c3d1cd;
+  --vr-line-strong: #96aaa5;
+  --vr-text: #14211f;
+  --vr-text-muted: #435b56;
+  --vr-text-dim: #647a75;
+  --vr-accent: #5a35a8;
+  --vr-accent-strong: #3f237d;
+  --vr-accent-soft: #ebe4fa;
+  --vr-cyan: #087c8f;
+  --vr-cyan-soft: #d9f0f3;
+  --vr-orange: #a64c08;
+  --vr-orange-soft: #f9e4d1;
+  --vr-success: #087450;
+  --vr-success-soft: #d8eee5;
+  --vr-warning: #865d00;
+  --vr-warning-soft: #f3ead0;
+  --vr-danger: #b42343;
+  --vr-danger-soft: #f7dce2;
+  --vr-focus: #165f69;
+  --vr-selection: #d8cdf2;
+  --vr-canvas: #dfe8e4;
+  --vr-shell-rail: #e5ece9;
+  --vr-shell-top: rgba(248, 250, 248, 0.92);
+}
+
+/* Compatibility seam while legacy route styles migrate to semantic V-Rush tokens. */
+[data-theme] {
+  --kl-bg: var(--vr-bg);
+  --kl-bg-elevated: var(--vr-bg-raised);
+  --kl-surface: var(--vr-surface);
+  --kl-surface-solid: var(--vr-surface);
+  --kl-surface-hover: var(--vr-surface-2);
+  --kl-border: var(--vr-line);
+  --kl-border-strong: var(--vr-line-strong);
+  --kl-text: var(--vr-text);
+  --kl-text-muted: var(--vr-text-muted);
+  --kl-text-dim: var(--vr-text-dim);
+  --kl-accent: var(--vr-accent);
+  --kl-accent-strong: var(--vr-accent-strong);
+  --kl-accent-dim: var(--vr-accent-soft);
+  --kl-violet: var(--vr-accent);
+  --kl-violet-dim: var(--vr-accent-soft);
+  --kl-warn: var(--vr-warning);
+  --kl-danger: var(--vr-danger);
+  --kl-focus-ring: var(--vr-focus);
+  --kl-selection: var(--vr-selection);
+  --kl-radius-sm: var(--vr-radius-sm);
+  --kl-radius: var(--vr-radius-md);
+  --kl-radius-lg: var(--vr-radius-lg);
+  --kl-shadow-panel: var(--vr-shadow-sm);
+}

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   clamp01,
   emitSamParamsJson,
   parseSamParamsJson,
+  SAM_MAX_POINTS,
   type SamOutputMode,
   type SamPromptType,
 } from '../lib/samParams'
+import { containRect, pointToFrac, type Rect } from '../lib/imageFit'
 import { cutMaskInsideBlackLine, cutMaskOutsideBlackLine } from '../lib/cutOutsideStroke'
 import {
   composeBrushCutout,
@@ -22,16 +24,121 @@ import {
 } from '../lib/samMaskCompose'
 import { ZoomableFrame } from './ZoomableFrame'
 
-/** One undo step: SAM mask (image pixels) + black stroke overlay (CSS pixels). */
+/** One undo step: SAM mask (image pixels) + stroke overlay (CSS pixels). */
 interface BrushUndoFrame {
   mask: ImageData
   overlay: ImageData
 }
 
+const STROKE_COLOR = '#22d3ee'
+
+/** Paint one outline segment (or a dot when `from` is null) on a stroke overlay canvas. */
+function drawStrokeSegment(
+  canvas: HTMLCanvasElement,
+  from: { x: number; y: number } | null,
+  to: { x: number; y: number },
+  lineW: number,
+) {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.save()
+  ctx.fillStyle = STROKE_COLOR
+  ctx.strokeStyle = STROKE_COLOR
+  ctx.lineWidth = lineW
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  if (from == null) {
+    ctx.arc(to.x, to.y, lineW / 2, 0, Math.PI * 2)
+    ctx.fill()
+  } else {
+    ctx.moveTo(from.x, from.y)
+    ctx.lineTo(to.x, to.y)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** Size a stroke canvas's bitmap to its CSS box (it lives in the painted-image stage). */
+function fitCanvasToBox(canvas: HTMLCanvasElement | null) {
+  if (!canvas) return
+  const w = Math.max(1, Math.round(canvas.clientWidth))
+  const h = Math.max(1, Math.round(canvas.clientHeight))
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w
+    canvas.height = h
+  }
+}
+
+/**
+ * An `object-fit: contain` image plus a "stage" laid exactly over the painted pixels, so overlays
+ * (prompt dots, boxes, brush canvases) and pointer maths line up with the image at any pane size.
+ */
+function FittedImage({
+  src,
+  alt,
+  className,
+  stageRef,
+  children,
+}: {
+  src: string
+  alt: string
+  className?: string
+  stageRef?: Ref<HTMLDivElement>
+  children?: ReactNode
+}) {
+  const imgRef = useRef<HTMLImageElement | null>(null)
+  const [painted, setPainted] = useState<Rect | null>(null)
+  useLayoutEffect(() => {
+    const img = imgRef.current
+    if (!img) return
+    const update = () => {
+      if (!img.naturalWidth) return
+      const r = containRect(
+        { left: img.offsetLeft, top: img.offsetTop, width: img.clientWidth, height: img.clientHeight },
+        img.naturalWidth,
+        img.naturalHeight,
+      )
+      setPainted((prev) =>
+        prev &&
+        Math.abs(prev.left - r.left) < 0.5 &&
+        Math.abs(prev.top - r.top) < 0.5 &&
+        Math.abs(prev.width - r.width) < 0.5 &&
+        Math.abs(prev.height - r.height) < 0.5
+          ? prev
+          : r,
+      )
+    }
+    update()
+    img.addEventListener('load', update)
+    const ro = new ResizeObserver(update)
+    ro.observe(img)
+    return () => {
+      img.removeEventListener('load', update)
+      ro.disconnect()
+    }
+  }, [src])
+  return (
+    <>
+      <img ref={imgRef} src={src} alt={alt} className={className} draggable={false} />
+      {children != null && painted && (
+        <div
+          ref={stageRef}
+          className="before-after__stage"
+          style={{ left: painted.left, top: painted.top, width: painted.width, height: painted.height }}
+        >
+          {children}
+        </div>
+      )}
+    </>
+  )
+}
+
 export interface SamStepHandle {
   stepIndex: number
   paramsJson: string
-  onChangeParamsJson: (json: string) => void
+  /** `run` = the prompt changed, so re-segment right away. */
+  onChangeParamsJson: (json: string, run?: boolean) => void
 }
 
 interface Props {
@@ -72,17 +179,17 @@ export function BeforeAfter({
 
   /** Standalone outline cutout (no SAM). Draw loop → Cut outside / inside. */
   const [manualBrushOn, setManualBrushOn] = useState(false)
-  const [manualBrushRadius, setManualBrushRadius] = useState(14)
+  const [manualBrushRadius, setManualBrushRadius] = useState(5)
   const [manualCutoutUrl, setManualCutoutUrl] = useState<string | null>(null)
   const [manualCutHint, setManualCutHint] = useState<string | null>(null)
   const [manualCursor, setManualCursor] = useState<{ x: number; y: number } | null>(null)
   const manualSourceRef = useRef<HTMLCanvasElement | null>(null)
   const manualMaskRef = useRef<HTMLCanvasElement | null>(null)
   const manualStrokeOverlayRef = useRef<HTMLCanvasElement | null>(null)
-  const manualBeforeWrapRef = useRef<HTMLDivElement | null>(null)
   const manualUndoStack = useRef<BrushUndoFrame[]>([])
   const manualPainting = useRef(false)
   const manualLastCss = useRef<{ x: number; y: number } | null>(null)
+  const manualStrokeStart = useRef<{ x: number; y: number } | null>(null)
   const manualPaintedInStroke = useRef(false)
   const manualCaptureRef = useRef<{ el: HTMLElement; pointerId: number } | null>(null)
 
@@ -92,7 +199,7 @@ export function BeforeAfter({
     [samStep],
   )
 
-  const frameRef = useRef<HTMLDivElement | null>(null)
+  const samStageRef = useRef<HTMLDivElement | null>(null)
   const [dragBox, setDragBox] = useState<{ x: number; y: number } | null>(null)
   const [ghost, setGhost] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
     null,
@@ -111,49 +218,53 @@ export function BeforeAfter({
   }, [])
 
   const pushSam = useCallback(
-    (next: ReturnType<typeof parseSamParamsJson>) => {
+    (next: ReturnType<typeof parseSamParamsJson>, run = false) => {
       if (!samStep) return
-      samStep.onChangeParamsJson(emitSamParamsJson(next))
+      samStep.onChangeParamsJson(emitSamParamsJson(next), run)
     },
     [samStep],
   )
 
+  /** Pointer → fraction of the painted image (not the letterboxed pane). Unclamped. */
   const fracFromEvent = useCallback(
-    (e: React.PointerEvent<HTMLElement>, el: HTMLElement | null): { fx: number; fy: number } | null => {
-      if (!el) return null
-      const rect = el.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return null
-      return {
-        fx: clamp01((e.clientX - rect.left) / rect.width),
-        fy: clamp01((e.clientY - rect.top) / rect.height),
-      }
+    (e: React.PointerEvent<HTMLElement>): { fx: number; fy: number } | null => {
+      const stage = samStageRef.current
+      if (!stage) return null
+      const r = stage.getBoundingClientRect()
+      return pointToFrac({ left: r.left, top: r.top, width: r.width, height: r.height }, e.clientX, e.clientY)
     },
     [],
   )
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!samActive || !sam) return
+      if (!samActive || !sam || e.button !== 0) return
+      const raw = fracFromEvent(e)
+      if (!raw) return
+      const inside = raw.fx >= 0 && raw.fx <= 1 && raw.fy >= 0 && raw.fy <= 1
+      if (sam.prompt_type === 'point') {
+        // Clicks in the letterbox around the image are ignored rather than clamped to its edge.
+        if (!inside || sam.points.length >= SAM_MAX_POINTS) return
+        const label: 0 | 1 = e.shiftKey ? (sam.point_label === 1 ? 0 : 1) : sam.point_label
+        const points = [...sam.points, [raw.fx, raw.fy, label] as [number, number, 0 | 1]]
+        const first = points.find((q) => q[2] === 1) ?? points[0]
+        // point_x/y mirror the first include point for servers that predate `points`.
+        pushSam(
+          { ...sam, points, point_x_frac: first[0], point_y_frac: first[1], point_label: first[2] },
+          points.some((q) => q[2] === 1),
+        )
+        return
+      }
       const el = e.currentTarget
-      const pt = fracFromEvent(e, el)
-      if (!pt) return
       try {
         el.setPointerCapture(e.pointerId)
         pointerCaptureRef.current = { el, pointerId: e.pointerId }
       } catch {
         pointerCaptureRef.current = null
       }
-      if (sam.prompt_type === 'point') {
-        pushSam({
-          ...sam,
-          point_x_frac: pt.fx,
-          point_y_frac: pt.fy,
-          point_label: e.shiftKey ? 0 : 1,
-        })
-      } else {
-        setDragBox({ x: pt.fx, y: pt.fy })
-        setGhost({ x1: pt.fx, y1: pt.fy, x2: pt.fx, y2: pt.fy })
-      }
+      const pt = { fx: clamp01(raw.fx), fy: clamp01(raw.fy) }
+      setDragBox({ x: pt.fx, y: pt.fy })
+      setGhost({ x1: pt.fx, y1: pt.fy, x2: pt.fx, y2: pt.fy })
     },
     [samActive, sam, fracFromEvent, pushSam],
   )
@@ -161,8 +272,9 @@ export function BeforeAfter({
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!samActive || !sam || !dragBox || sam.prompt_type !== 'box') return
-      const pt = fracFromEvent(e, e.currentTarget)
-      if (!pt) return
+      const raw = fracFromEvent(e)
+      if (!raw) return
+      const pt = { fx: clamp01(raw.fx), fy: clamp01(raw.fy) }
       setGhost({
         x1: Math.min(dragBox.x, pt.fx),
         y1: Math.min(dragBox.y, pt.fy),
@@ -179,20 +291,23 @@ export function BeforeAfter({
         releaseSamPointerCapture()
         return
       }
-      const pt = fracFromEvent(e, e.currentTarget)
-      const end = pt ?? { fx: dragBox.x, fy: dragBox.y }
+      const raw = fracFromEvent(e)
+      const end = raw ? { fx: clamp01(raw.fx), fy: clamp01(raw.fy) } : { fx: dragBox.x, fy: dragBox.y }
       const x1 = Math.min(dragBox.x, end.fx)
       const y1 = Math.min(dragBox.y, end.fy)
       const x2 = Math.max(dragBox.x, end.fx)
       const y2 = Math.max(dragBox.y, end.fy)
       if (x2 - x1 > 0.005 && y2 - y1 > 0.005) {
-        pushSam({
-          ...sam,
-          box_x1_frac: x1,
-          box_y1_frac: y1,
-          box_x2_frac: x2,
-          box_y2_frac: y2,
-        })
+        pushSam(
+          {
+            ...sam,
+            box_x1_frac: x1,
+            box_y1_frac: y1,
+            box_x2_frac: x2,
+            box_y2_frac: y2,
+          },
+          true,
+        )
       }
       setDragBox(null)
       setGhost(null)
@@ -252,17 +367,7 @@ export function BeforeAfter({
     return { source, mask: manualMaskRef.current }
   }, [beforeUrl])
 
-  const ensureManualStrokeOverlayFit = useCallback(() => {
-    const wrap = manualBeforeWrapRef.current
-    const canvas = manualStrokeOverlayRef.current
-    if (!wrap || !canvas) return
-    const w = Math.max(1, Math.round(wrap.clientWidth))
-    const h = Math.max(1, Math.round(wrap.clientHeight))
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w
-      canvas.height = h
-    }
-  }, [])
+  const ensureManualStrokeOverlayFit = useCallback(() => fitCanvasToBox(manualStrokeOverlayRef.current), [])
 
   const recomposeManualCutout = useCallback(() => {
     const source = manualSourceRef.current
@@ -304,8 +409,11 @@ export function BeforeAfter({
   }, [])
 
   useEffect(() => {
-    resetManualBrushState()
-    setManualBrushOn(false)
+    const frame = window.requestAnimationFrame(() => {
+      resetManualBrushState()
+      setManualBrushOn(false)
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [beforeUrl, resetManualBrushState])
 
   useEffect(() => {
@@ -370,7 +478,7 @@ export function BeforeAfter({
     }
   }, [])
 
-  /** Black outline strokes on overlay; apply Cut outside/inside to update the mask. */
+  /** Outline strokes on the overlay; Keep / Remove inside then updates the mask. */
   const paintManualOutlineAt = useCallback(
     (clientX: number, clientY: number) => {
       const canvas = manualStrokeOverlayRef.current
@@ -378,29 +486,10 @@ export function BeforeAfter({
       ensureManualStrokeOverlayFit()
       const rect = canvas.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      const octx = canvas.getContext('2d')
-      if (!octx) return
-      const x = clientX - rect.left
-      const y = clientY - rect.top
-      const lineW = Math.max(2, manualBrushRadius)
-      octx.save()
-      octx.fillStyle = '#000000'
-      octx.strokeStyle = '#000000'
-      octx.lineWidth = lineW
-      octx.lineCap = 'round'
-      octx.lineJoin = 'round'
-      if (manualLastCss.current == null) {
-        octx.beginPath()
-        octx.arc(x, y, lineW / 2, 0, Math.PI * 2)
-        octx.fill()
-      } else {
-        octx.beginPath()
-        octx.moveTo(manualLastCss.current.x, manualLastCss.current.y)
-        octx.lineTo(x, y)
-        octx.stroke()
-      }
-      octx.restore()
-      manualLastCss.current = { x, y }
+      const pt = { x: clientX - rect.left, y: clientY - rect.top }
+      drawStrokeSegment(canvas, manualLastCss.current, pt, manualBrushRadius)
+      if (manualLastCss.current == null) manualStrokeStart.current = pt
+      manualLastCss.current = pt
       manualPaintedInStroke.current = true
     },
     [manualBrushRadius, ensureManualStrokeOverlayFit],
@@ -441,13 +530,19 @@ export function BeforeAfter({
 
   const onManualPointerUp = useCallback(() => {
     if (manualPainting.current && manualPaintedInStroke.current) {
+      // Close the loop back to where the stroke started so a rough circle always encloses a region.
+      const canvas = manualStrokeOverlayRef.current
+      if (canvas && manualLastCss.current && manualStrokeStart.current) {
+        drawStrokeSegment(canvas, manualLastCss.current, manualStrokeStart.current, manualBrushRadius)
+      }
       pushManualUndo()
     }
     manualPainting.current = false
     manualPaintedInStroke.current = false
     manualLastCss.current = null
+    manualStrokeStart.current = null
     releaseManualCapture()
-  }, [pushManualUndo, releaseManualCapture])
+  }, [pushManualUndo, releaseManualCapture, manualBrushRadius])
 
   const onManualPointerLeave = useCallback(() => {
     setManualCursor(null)
@@ -549,13 +644,13 @@ export function BeforeAfter({
   )
 
   const [refinedAfterUrl, setRefinedAfterUrl] = useState<string | null>(null)
-  const [brushRadius, setBrushRadius] = useState(14)
+  const [brushRadius, setBrushRadius] = useState(5)
   const [refineHint, setRefineHint] = useState<string | null>(null)
   const [cutHint, setCutHint] = useState<string | null>(null)
   const undoStack = useRef<BrushUndoFrame[]>([])
-  const afterImgWrapRef = useRef<HTMLDivElement | null>(null)
   const brushOverlayRef = useRef<HTMLCanvasElement | null>(null)
   const lastBrushCss = useRef<{ x: number; y: number } | null>(null)
+  const brushStrokeStart = useRef<{ x: number; y: number } | null>(null)
   const brushCaptureRef = useRef<{ el: HTMLElement; pointerId: number } | null>(null)
   const brushPainting = useRef(false)
 
@@ -572,17 +667,7 @@ export function BeforeAfter({
 
   const brushPaintedInStroke = useRef(false)
 
-  const ensureBrushOverlayFit = useCallback(() => {
-    const wrap = afterImgWrapRef.current
-    const canvas = brushOverlayRef.current
-    if (!wrap || !canvas) return
-    const w = Math.max(1, Math.round(wrap.clientWidth))
-    const h = Math.max(1, Math.round(wrap.clientHeight))
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w
-      canvas.height = h
-    }
-  }, [])
+  const ensureBrushOverlayFit = useCallback(() => fitCanvasToBox(brushOverlayRef.current), [])
 
   const recomposeFromMasks = useCallback(() => {
     const c = ensureOffscreenCanvases()
@@ -731,7 +816,7 @@ export function BeforeAfter({
     if (undoStack.current.length > 12) undoStack.current.shift()
   }, [ensureOffscreenCanvases, ensureBrushOverlayFit])
 
-  /** Black strokes on overlay only; use "Cut outside line" to apply segmentation. */
+  /** Outline strokes on the overlay only; Keep / Remove inside applies them to the mask. */
   const paintEraseAt = useCallback(
     (clientX: number, clientY: number) => {
       const canvas = brushOverlayRef.current
@@ -739,31 +824,10 @@ export function BeforeAfter({
       ensureBrushOverlayFit()
       const rect = canvas.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-
-      const octx = canvas.getContext('2d')
-      if (octx) {
-        const x = clientX - rect.left
-        const y = clientY - rect.top
-        const lineW = Math.max(2, brushRadius)
-        octx.save()
-        octx.fillStyle = '#000000'
-        octx.strokeStyle = '#000000'
-        octx.lineWidth = lineW
-        octx.lineCap = 'round'
-        octx.lineJoin = 'round'
-        if (lastBrushCss.current == null) {
-          octx.beginPath()
-          octx.arc(x, y, lineW / 2, 0, Math.PI * 2)
-          octx.fill()
-        } else {
-          octx.beginPath()
-          octx.moveTo(lastBrushCss.current.x, lastBrushCss.current.y)
-          octx.lineTo(x, y)
-          octx.stroke()
-        }
-        octx.restore()
-        lastBrushCss.current = { x, y }
-      }
+      const pt = { x: clientX - rect.left, y: clientY - rect.top }
+      drawStrokeSegment(canvas, lastBrushCss.current, pt, brushRadius)
+      if (lastBrushCss.current == null) brushStrokeStart.current = pt
+      lastBrushCss.current = pt
       brushPaintedInStroke.current = true
     },
     [brushRadius, ensureBrushOverlayFit],
@@ -835,13 +899,18 @@ export function BeforeAfter({
 
   const onBrushPointerUp = useCallback(() => {
     if (brushPainting.current && brushPaintedInStroke.current) {
+      const canvas = brushOverlayRef.current
+      if (canvas && lastBrushCss.current && brushStrokeStart.current) {
+        drawStrokeSegment(canvas, lastBrushCss.current, brushStrokeStart.current, brushRadius)
+      }
       pushUndoBrushState()
     }
     brushPainting.current = false
     brushPaintedInStroke.current = false
     lastBrushCss.current = null
+    brushStrokeStart.current = null
     releaseBrushCapture()
-  }, [pushUndoBrushState, releaseBrushCapture])
+  }, [pushUndoBrushState, releaseBrushCapture, brushRadius])
 
   const onBrushLostCapture = useCallback(() => {
     brushPainting.current = false
@@ -935,27 +1004,42 @@ export function BeforeAfter({
 
   const refinePaintActive = refineAvailable && !manualBrushOn
 
+  const samHasPrompt = Boolean(sam && (sam.prompt_type === 'box' || sam.points.some((q) => q[2] === 1)))
+
+  const setSamPoints = (points: [number, number, 0 | 1][]) => {
+    if (!sam) return
+    const first = points.find((q) => q[2] === 1) ?? points[0]
+    pushSam(
+      first
+        ? { ...sam, points, point_x_frac: first[0], point_y_frac: first[1], point_label: sam.point_label }
+        : { ...sam, points },
+      points.some((q) => q[2] === 1),
+    )
+  }
+
+  const samHint = !sam
+    ? null
+    : sam.prompt_type === 'box'
+      ? 'Drag a box around the object'
+      : sam.point_label === 1
+        ? 'Click the object to include it · Shift-click to exclude'
+        : 'Click to exclude an area · Shift-click to include'
+
   const renderSamOverlay = () => {
     if (!samActive || !sam) return null
     return (
       <>
-        <div className="before-after__sam-badge" aria-hidden>
-          SAM prompt
-        </div>
-        {sam.prompt_type === 'point' && (
-          <span
-            className={`before-after__sam-dot ${
-              sam.point_label === 1
-                ? 'before-after__sam-dot--fg'
-                : 'before-after__sam-dot--bg'
-            }`}
-            style={{
-              left: `${sam.point_x_frac * 100}%`,
-              top: `${sam.point_y_frac * 100}%`,
-            }}
-            aria-hidden
-          />
-        )}
+        {sam.prompt_type === 'point' &&
+          sam.points.map(([x, y, label], i) => (
+            <span
+              key={`${i}-${x}-${y}`}
+              className={`before-after__sam-dot ${
+                label === 1 ? 'before-after__sam-dot--fg' : 'before-after__sam-dot--bg'
+              }`}
+              style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+              aria-hidden
+            />
+          ))}
         {activeBox && (
           <span
             className="before-after__sam-box"
@@ -974,6 +1058,14 @@ export function BeforeAfter({
 
   if (!beforeUrl) {
     return <div className="before-after before-after--empty">Load an image to compare</div>
+  }
+
+  const samWrapHandlers = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onLostPointerCapture,
   }
 
   return (
@@ -1000,8 +1092,11 @@ export function BeforeAfter({
             type="button"
             className={manualBrushOn ? 'seg__btn seg__btn--on' : 'seg__btn'}
             aria-pressed={manualBrushOn}
-            onClick={() => setManualBrushOn((v) => !v)}
-            title="Draw a closed outline, then Cut outside or inside — no SAM required"
+            onClick={() => {
+              setManualBrushOn((v) => !v)
+              setMode('split')
+            }}
+            title="Draw a loop on Before, then keep or remove what is inside — no model needed"
           >
             Manual Brush
           </button>
@@ -1015,27 +1110,26 @@ export function BeforeAfter({
 
       {manualBrushOn && (
         <div className="before-after__manual-brush-bar" role="region" aria-label="Manual Brush cutout">
-          <span className="before-after__manual-brush-title">Manual Brush — no SAM</span>
+          <span className="before-after__manual-brush-title">Manual Brush</span>
           <span className="before-after__manual-brush-sub">
-            Draw a closed <strong>black outline</strong> on Before. <strong>Cut outside line</strong> zeros
-            everything outside the loop; <strong>Cut inside line</strong> zeros everything inside. Close small
-            gaps so regions do not leak to the edge. Use <kbd>[</kbd> <kbd>]</kbd> for brush size.
+            Draw a loop around an area on Before — it closes itself. Then keep or remove what is inside.{' '}
+            <kbd>[</kbd> <kbd>]</kbd> change size.
           </span>
           <label className="before-after__mask-refine-field">
-            <span>Brush</span>
+            <span>Size</span>
             <input
               type="range"
-              min={4}
-              max={48}
+              min={2}
+              max={24}
               value={manualBrushRadius}
               onChange={(e) => setManualBrushRadius(Number(e.target.value))}
             />
           </label>
           <button type="button" className="btn btn--primary btn--sm" onClick={applyManualCutOutside}>
-            Cut outside line
+            Keep inside
           </button>
-          <button type="button" className="btn btn--primary btn--sm" onClick={applyManualCutInside}>
-            Cut inside line
+          <button type="button" className="btn btn--sm" onClick={applyManualCutInside}>
+            Remove inside
           </button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={undoManualBrush}>
             Undo
@@ -1048,6 +1142,7 @@ export function BeforeAfter({
               type="button"
               className="btn btn--sm"
               disabled={!manualCutoutUrl}
+              title={manualCutoutUrl ? 'Continue the pipeline from this cutout' : 'Keep or remove an area first'}
               onClick={() => void applyManualAsSource()}
             >
               Use as source
@@ -1060,7 +1155,7 @@ export function BeforeAfter({
       {samActive && sam && samStep && (
         <div className="before-after__sam-bar" role="toolbar" aria-label="MobileSAM prompt">
           <span className="before-after__sam-bar-title">
-            SAM <span className="before-after__sam-bar-step">step {samStep.stepIndex}</span>
+            MobileSAM <span className="before-after__sam-bar-step">step {samStep.stepIndex}</span>
           </span>
           <div className="seg" role="radiogroup" aria-label="Prompt type">
             {(['point', 'box'] as SamPromptType[]).map((t) => (
@@ -1072,39 +1167,53 @@ export function BeforeAfter({
                 className={sam.prompt_type === t ? 'seg__btn seg__btn--on' : 'seg__btn'}
                 onClick={() => pushSam({ ...sam, prompt_type: t })}
               >
-                {t === 'point' ? 'Point' : 'Box'}
+                {t === 'point' ? 'Points' : 'Box'}
               </button>
             ))}
           </div>
           {sam.prompt_type === 'point' && (
-            <div className="seg seg--compact" role="radiogroup" aria-label="Point polarity">
+            <>
+              <div className="seg seg--compact" role="radiogroup" aria-label="What a click adds">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={sam.point_label === 1}
+                  className={sam.point_label === 1 ? 'seg__btn seg__btn--on' : 'seg__btn'}
+                  onClick={() => pushSam({ ...sam, point_label: 1 })}
+                >
+                  Include
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={sam.point_label === 0}
+                  className={sam.point_label === 0 ? 'seg__btn seg__btn--on' : 'seg__btn'}
+                  onClick={() => pushSam({ ...sam, point_label: 0 })}
+                >
+                  Exclude
+                </button>
+              </div>
               <button
                 type="button"
-                role="radio"
-                aria-checked={sam.point_label === 1}
-                className={
-                  sam.point_label === 1 ? 'seg__btn seg__btn--on' : 'seg__btn'
-                }
-                onClick={() => pushSam({ ...sam, point_label: 1 })}
-                title="Click = foreground (include)"
+                className="btn btn--ghost btn--sm"
+                disabled={sam.points.length === 0}
+                title={sam.points.length === 0 ? 'No points yet' : 'Remove the last point'}
+                onClick={() => setSamPoints(sam.points.slice(0, -1))}
               >
-                Foreground
+                Undo point
               </button>
               <button
                 type="button"
-                role="radio"
-                aria-checked={sam.point_label === 0}
-                className={
-                  sam.point_label === 0 ? 'seg__btn seg__btn--on' : 'seg__btn'
-                }
-                onClick={() => pushSam({ ...sam, point_label: 0 })}
-                title="Shift+click = background (exclude)"
+                className="btn btn--ghost btn--sm"
+                disabled={sam.points.length === 0}
+                title={sam.points.length === 0 ? 'No points yet' : 'Remove all points'}
+                onClick={() => setSamPoints([])}
               >
-                Background
+                Clear
               </button>
-            </div>
+            </>
           )}
-          <div className="seg seg--compact" role="radiogroup" aria-label="Output mode">
+          <div className="seg seg--compact" role="radiogroup" aria-label="Output">
             {(['overlay', 'cutout', 'mask'] as SamOutputMode[]).map((m) => (
               <button
                 key={m}
@@ -1112,50 +1221,178 @@ export function BeforeAfter({
                 role="radio"
                 aria-checked={sam.output === m}
                 className={sam.output === m ? 'seg__btn seg__btn--on' : 'seg__btn'}
-                onClick={() => pushSam({ ...sam, output: m })}
+                onClick={() => pushSam({ ...sam, output: m }, samHasPrompt)}
               >
-                {m}
+                {m[0].toUpperCase() + m.slice(1)}
               </button>
             ))}
           </div>
-          <span className="before-after__sam-legend">
-            {sam.prompt_type === 'point' ? (
-              <>
-                <kbd>Click</kbd> foreground · <kbd>Shift</kbd>+<kbd>click</kbd> background
-              </>
-            ) : (
-              <>
-                <kbd>Drag</kbd> a box over the subject
-              </>
-            )}
-          </span>
+          <p className="before-after__sam-legend" role="status">
+            {samHint}
+          </p>
         </div>
       )}
 
+      {mode === 'split' ? (
+        <div className="before-after__viewport">
+          <div className="before-after__split">
+            <figure>
+              <figcaption>
+                Before{' '}
+                {manualBrushOn ? (
+                  <span className="before-after__manual-brush-hint">· draw a loop</span>
+                ) : (
+                  samActive &&
+                  sam && (
+                    <span className="before-after__sam-hint">
+                      · {sam.prompt_type === 'box' ? 'drag a box' : 'click the object'}
+                    </span>
+                  )
+                )}
+              </figcaption>
+              {manualBrushOn ? (
+                <div className="before-after__img-wrap before-after__img-wrap--manual-brush">
+                  <FittedImage src={beforeUrl} alt="Original">
+                    <canvas
+                      ref={manualStrokeOverlayRef}
+                      className="before-after__brush-overlay before-after__manual-stroke-overlay"
+                      aria-label="Draw a loop around an area"
+                      onPointerDown={onManualPointerDown}
+                      onPointerMove={onManualPointerMove}
+                      onPointerUp={onManualPointerUp}
+                      onPointerCancel={onManualPointerUp}
+                      onPointerLeave={onManualPointerLeave}
+                      onLostPointerCapture={onManualPointerUp}
+                    />
+                    {manualCursor && (
+                      <span
+                        className="before-after__manual-brush-cursor"
+                        style={{
+                          left: manualCursor.x,
+                          top: manualCursor.y,
+                          width: Math.max(8, manualBrushRadius),
+                          height: Math.max(8, manualBrushRadius),
+                        }}
+                        aria-hidden
+                      />
+                    )}
+                  </FittedImage>
+                </div>
+              ) : samActive ? (
+                <div
+                  className={`before-after__img-wrap before-after__img-wrap--sam before-after__img-wrap--sam-${sam?.prompt_type ?? 'point'}`}
+                  {...samWrapHandlers}
+                >
+                  <FittedImage src={beforeUrl} alt="Original" stageRef={samStageRef}>
+                    {renderSamOverlay()}
+                  </FittedImage>
+                </div>
+              ) : (
+                <ZoomableFrame className="before-after__zoom">
+                  <div className="before-after__img-wrap">
+                    <img src={beforeUrl} alt="Original" draggable={false} />
+                  </div>
+                </ZoomableFrame>
+              )}
+            </figure>
+            <figure>
+              <figcaption>
+                After
+                {refinePaintActive && <span className="before-after__sam-hint"> · draw a loop to refine</span>}
+              </figcaption>
+              {displayAfterSrc ? (
+                <ZoomableFrame className="before-after__zoom" disabled={refinePaintActive}>
+                  <div
+                    className={`before-after__img-wrap before-after__img-wrap--reveal${refinePaintActive ? ' before-after__img-wrap--refine' : ''}`}
+                  >
+                    <FittedImage src={displayAfterSrc} alt="Processed">
+                      {refinePaintActive ? (
+                        <canvas
+                          ref={brushOverlayRef}
+                          className="before-after__brush-overlay"
+                          aria-label="Draw a loop to refine the mask"
+                          onPointerDown={onBrushPointerDown}
+                          onPointerMove={onBrushPointerMove}
+                          onPointerUp={onBrushPointerUp}
+                          onPointerCancel={onBrushPointerUp}
+                          onLostPointerCapture={onBrushLostCapture}
+                        />
+                      ) : null}
+                    </FittedImage>
+                  </div>
+                </ZoomableFrame>
+              ) : (
+                <div className="before-after__placeholder">
+                  {manualBrushOn
+                    ? 'Draw a loop on Before, then Keep inside or Remove inside'
+                    : samActive
+                      ? 'Click the object in Before to segment it'
+                      : 'Run pipeline'}
+                </div>
+              )}
+            </figure>
+          </div>
+        </div>
+      ) : (
+        <div className="before-after__slider-wrap">
+          <div className="before-after__viewport before-after__viewport--slider">
+            <div
+              className={`before-after__compare${
+                samActive ? ` before-after__compare--sam before-after__compare--sam-${sam?.prompt_type ?? 'point'}` : ''
+              }`}
+              {...(samActive ? samWrapHandlers : {})}
+            >
+              <FittedImage
+                src={beforeUrl}
+                alt=""
+                className="before-after__layer before-after__layer--base"
+                stageRef={samActive ? samStageRef : undefined}
+              >
+                {renderSamOverlay()}
+              </FittedImage>
+              {displayAfterSrc && (
+                <img
+                  src={displayAfterSrc}
+                  alt=""
+                  className="before-after__layer before-after__layer--top"
+                  style={{ clipPath: `inset(0 0 0 ${slider}%)` }}
+                />
+              )}
+            </div>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={slider}
+            onChange={(e) => setSlider(Number(e.target.value))}
+            className="before-after__range"
+            disabled={!displayAfterSrc}
+          />
+        </div>
+      )}
+      {/* Below the panes so a finished SAM run doesn't shift the image you are clicking on. */}
       {refineAvailable && onApplyRefinedImage && !manualBrushOn && (
         <div className="before-after__mask-refine-bar" role="region" aria-label="Mask refinement">
-          <span className="before-after__mask-refine-title">Manual segmentation (after SAM)</span>
+          <span className="before-after__mask-refine-title">Refine mask</span>
           <span className="before-after__mask-refine-sub">
-            Draw a closed <strong>black outline</strong>. <strong>Cut outside line</strong> removes everything
-            outside the loop from the mask; <strong>Cut inside line</strong> removes everything inside (like
-            punching a hole). Close small gaps so regions do not leak to the edge. Pan/zoom stays off while
-            brushing.
+            Draw a loop on After, then keep or remove what is inside.
           </span>
           <label className="before-after__mask-refine-field">
-            <span>Brush</span>
+            <span>Size</span>
             <input
               type="range"
-              min={4}
-              max={48}
+              min={2}
+              max={24}
               value={brushRadius}
               onChange={(e) => setBrushRadius(Number(e.target.value))}
             />
           </label>
           <button type="button" className="btn btn--primary btn--sm" onClick={applyCutOutsideLine}>
-            Cut outside line
+            Keep inside
           </button>
-          <button type="button" className="btn btn--primary btn--sm" onClick={applyCutInsideLine}>
-            Cut inside line
+          <button type="button" className="btn btn--sm" onClick={applyCutInsideLine}>
+            Remove inside
           </button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={undoMask}>
             Undo
@@ -1171,149 +1408,6 @@ export function BeforeAfter({
         </div>
       )}
 
-      {mode === 'split' ? (
-        <div className="before-after__viewport">
-          <div className="before-after__split">
-            <figure>
-              <figcaption>
-                Before{' '}
-                {manualBrushOn ? (
-                  <span className="before-after__manual-brush-hint">(draw outline on image)</span>
-                ) : (
-                  samActive && <span className="before-after__sam-hint">(click / drag to prompt SAM)</span>
-                )}
-              </figcaption>
-              {manualBrushOn ? (
-                <div
-                  ref={manualBeforeWrapRef}
-                  className="before-after__img-wrap before-after__img-wrap--manual-brush"
-                >
-                  <img src={beforeUrl} alt="Original" draggable={false} />
-                  <canvas
-                    ref={manualStrokeOverlayRef}
-                    className="before-after__brush-overlay before-after__manual-stroke-overlay"
-                    aria-label="Draw outline around subject"
-                    onPointerDown={onManualPointerDown}
-                    onPointerMove={onManualPointerMove}
-                    onPointerUp={onManualPointerUp}
-                    onPointerCancel={onManualPointerUp}
-                    onPointerLeave={onManualPointerLeave}
-                    onLostPointerCapture={onManualPointerUp}
-                  />
-                  {manualCursor && (
-                    <span
-                      className="before-after__manual-brush-cursor"
-                      style={{
-                        left: manualCursor.x,
-                        top: manualCursor.y,
-                        width: manualBrushRadius,
-                        height: manualBrushRadius,
-                      }}
-                      aria-hidden
-                    />
-                  )}
-                </div>
-              ) : samActive ? (
-                <div
-                  ref={frameRef}
-                  className={`before-after__img-wrap before-after__img-wrap--sam before-after__img-wrap--sam-${sam?.prompt_type ?? 'point'}`}
-                  onPointerDown={onPointerDown}
-                  onPointerMove={onPointerMove}
-                  onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerCancel}
-                  onLostPointerCapture={onLostPointerCapture}
-                >
-                  <img src={beforeUrl} alt="Original" draggable={false} />
-                  {renderSamOverlay()}
-                </div>
-              ) : (
-                <ZoomableFrame className="before-after__zoom">
-                  <div className="before-after__img-wrap">
-                    <img src={beforeUrl} alt="Original" draggable={false} />
-                  </div>
-                </ZoomableFrame>
-              )}
-            </figure>
-            <figure>
-              <figcaption>After</figcaption>
-              {displayAfterSrc ? (
-                <ZoomableFrame className="before-after__zoom" disabled={refinePaintActive}>
-                  <div
-                    ref={afterImgWrapRef}
-                    className={`before-after__img-wrap before-after__img-wrap--reveal${refinePaintActive ? ' before-after__img-wrap--refine' : ''}`}
-                  >
-                    <img
-                      src={displayAfterSrc}
-                      alt="Processed"
-                      draggable={false}
-                      style={refinePaintActive ? { pointerEvents: 'none' } : undefined}
-                    />
-                    {refinePaintActive && (
-                      <canvas
-                        ref={brushOverlayRef}
-                        className="before-after__brush-overlay"
-                        aria-label="Mask brush"
-                        onPointerDown={onBrushPointerDown}
-                        onPointerMove={onBrushPointerMove}
-                        onPointerUp={onBrushPointerUp}
-                        onPointerCancel={onBrushPointerUp}
-                        onLostPointerCapture={onBrushLostCapture}
-                      />
-                    )}
-                  </div>
-                </ZoomableFrame>
-              ) : (
-                <div className="before-after__placeholder">
-                  {manualBrushOn
-                    ? 'Draw outline on Before, then Cut outside or inside'
-                    : 'Run pipeline'}
-                </div>
-              )}
-            </figure>
-          </div>
-        </div>
-      ) : (
-        <div className="before-after__slider-wrap">
-          <div className="before-after__viewport before-after__viewport--slider">
-            <div
-              ref={samActive ? frameRef : undefined}
-              className={`before-after__compare${
-                samActive ? ` before-after__compare--sam before-after__compare--sam-${sam?.prompt_type ?? 'point'}` : ''
-              }`}
-              onPointerDown={samActive ? onPointerDown : undefined}
-              onPointerMove={samActive ? onPointerMove : undefined}
-              onPointerUp={samActive ? onPointerUp : undefined}
-              onPointerCancel={samActive ? onPointerCancel : undefined}
-              onLostPointerCapture={samActive ? onLostPointerCapture : undefined}
-            >
-              <img
-                src={beforeUrl}
-                alt=""
-                className="before-after__layer before-after__layer--base"
-                draggable={false}
-              />
-              {displayAfterSrc && (
-                <img
-                  src={displayAfterSrc}
-                  alt=""
-                  className="before-after__layer before-after__layer--top"
-                  style={{ clipPath: `inset(0 0 0 ${slider}%)` }}
-                />
-              )}
-              {renderSamOverlay()}
-            </div>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={slider}
-            onChange={(e) => setSlider(Number(e.target.value))}
-            className="before-after__range"
-            disabled={!displayAfterSrc}
-          />
-        </div>
-      )}
     </div>
   )
 }

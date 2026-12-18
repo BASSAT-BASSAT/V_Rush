@@ -187,3 +187,26 @@ def test_execute_pipeline_routes_mobile_sam() -> None:
         assert r.sam_subject_bgr is not None and r.sam_subject_bgr.shape == img.shape
     finally:
         set_model_for_testing(None)
+
+
+def test_multi_point_prompt_sends_all_points_plus_padding() -> None:
+    _, dec = _install(40, 80)
+    try:
+        img = np.full((40, 80, 3), 90, dtype=np.uint8)
+        params = validate_mobile_sam_params(
+            {"prompt_type": "point", "points": [[0.5, 0.5, 1], [0.1, 0.9, 0], [2.0, -1.0, 7]]}
+        )
+        assert params["points"] == [[0.5, 0.5, 1], [0.1, 0.9, 0], [1.0, 0.0, 1]]
+        mobile_sam_segment_step(img, params)
+        assert dec.last_feeds is not None
+        assert dec.last_feeds["point_coords"].shape == (1, 4, 2)
+        assert dec.last_feeds["point_labels"].tolist() == [[1.0, 0.0, 1.0, -1.0]]
+    finally:
+        set_model_for_testing(None)
+
+
+def test_validate_rejects_malformed_points() -> None:
+    with pytest.raises(ValueError, match="point"):
+        validate_mobile_sam_params({"points": "nope"})
+    with pytest.raises(ValueError, match="point"):
+        validate_mobile_sam_params({"points": [[0.1]]})

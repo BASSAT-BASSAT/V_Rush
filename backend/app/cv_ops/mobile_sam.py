@@ -121,6 +121,26 @@ _VALID_PROMPTS = {"point", "box"}
 _VALID_OUTPUTS = {"overlay", "cutout", "mask"}
 
 
+_MAX_POINTS = 16
+
+
+def _validate_points(raw: Any) -> list[list[float]]:
+    """Multi-point prompt: ``[[x_frac, y_frac, label], ...]`` with label 1 = include, 0 = exclude."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("points must be a list of [x_frac, y_frac, label]")
+    if len(raw) > _MAX_POINTS:
+        raise ValueError(f"points accepts at most {_MAX_POINTS} entries")
+    out: list[list[float]] = []
+    for q in raw:
+        if not isinstance(q, (list, tuple)) or len(q) not in (2, 3):
+            raise ValueError("each point must be [x_frac, y_frac, label]")
+        label = clamp_int(q[2], 0, 1) if len(q) == 3 else 1
+        out.append([clamp_float(q[0], 0.0, 1.0), clamp_float(q[1], 0.0, 1.0), label])
+    return out
+
+
 def validate_mobile_sam_params(p: dict) -> dict:
     prompt_type = str(p.get("prompt_type", "point")).lower()
     if prompt_type not in _VALID_PROMPTS:
@@ -141,6 +161,7 @@ def validate_mobile_sam_params(p: dict) -> dict:
         "box_x2_frac": clamp_float(p.get("box_x2_frac", 0.8), 0.0, 1.0),
         "box_y2_frac": clamp_float(p.get("box_y2_frac", 0.8), 0.0, 1.0),
     }
+    out["points"] = _validate_points(p.get("points"))
     if out["box_x2_frac"] <= out["box_x1_frac"]:
         out["box_x2_frac"] = min(1.0, out["box_x1_frac"] + 0.05)
     if out["box_y2_frac"] <= out["box_y1_frac"]:
@@ -178,10 +199,13 @@ def _build_prompt(
     """
     h, w = orig_hw
     if params["prompt_type"] == "point":
-        x = float(params["point_x_frac"]) * w * scale
-        y = float(params["point_y_frac"]) * h * scale
-        coords = np.array([[[x, y]]], dtype=np.float32)
-        labels = np.array([[int(params["point_label"])]], dtype=np.float32)
+        pts = params.get("points") or [
+            [params["point_x_frac"], params["point_y_frac"], params["point_label"]]
+        ]
+        # SamOnnxModel expects a (0, 0) padding point with label -1 when no box is given.
+        xy = [[float(q[0]) * w * scale, float(q[1]) * h * scale] for q in pts] + [[0.0, 0.0]]
+        coords = np.array([xy], dtype=np.float32)
+        labels = np.array([[float(q[2]) for q in pts] + [-1.0]], dtype=np.float32)
         return coords, labels
 
     x1 = float(params["box_x1_frac"]) * w * scale
@@ -292,7 +316,7 @@ MOBILE_SAM_SPECS: list[dict] = [
         "category": "segmentation",
         "description": (
             "Segment-Anything mask from a point or box prompt (MobileSAM via ONNX Runtime). "
-            "Click the image in the studio to drop a foreground point."
+            "Click the object in the studio preview; Shift-click to exclude a region."
         ),
         "default_params": {
             "prompt_type": "point",
@@ -304,6 +328,7 @@ MOBILE_SAM_SPECS: list[dict] = [
             "box_x2_frac": 0.8,
             "box_y2_frac": 0.8,
             "output": "overlay",
+            "points": [],
         },
         "apply": apply_mobile_sam,
         "validate_params": validate_mobile_sam_params,

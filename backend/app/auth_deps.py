@@ -23,6 +23,26 @@ def jwt_secret() -> str | None:
     return s or None
 
 
+_jwks_clients: dict[str, jwt.PyJWKClient] = {}
+
+
+def _verify_asymmetric(token: str) -> dict:
+    """Supabase projects on the new signing keys (ES256/RS256) publish them at a JWKS URL."""
+    base = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    if not base:
+        raise HTTPException(
+            status_code=503,
+            detail="Server is not configured for authentication (missing SUPABASE_URL)",
+        )
+    url = f"{base}/auth/v1/.well-known/jwks.json"
+    client = _jwks_clients.setdefault(url, jwt.PyJWKClient(url, cache_keys=True, lifespan=3600))
+    try:
+        key = client.get_signing_key_from_jwt(token)
+        return jwt.decode(token, key.key, algorithms=["ES256", "RS256"], audience="authenticated")
+    except (InvalidTokenError, jwt.PyJWKClientError) as e:
+        raise HTTPException(status_code=401, detail="Invalid or expired token") from e
+
+
 async def require_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
 ) -> str:
@@ -30,17 +50,23 @@ async def require_user(
     if auth_disabled():
         return os.getenv("KERNELLAB_TEST_USER_ID", "anonymous")
 
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    token = credentials.credentials
+    try:
+        alg = jwt.get_unverified_header(token).get("alg")
+    except InvalidTokenError as e:
+        raise HTTPException(status_code=401, detail="Invalid token") from e
+    if alg in ("ES256", "RS256"):
+        return _subject(_verify_asymmetric(token))
+
     secret = jwt_secret()
     if not secret:
         raise HTTPException(
             status_code=503,
             detail="Server is not configured for authentication (missing SUPABASE_JWT_SECRET)",
         )
-
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    token = credentials.credentials
     try:
         payload = jwt.decode(
             token,
@@ -67,6 +93,10 @@ async def require_user(
                 ),
             ) from e
 
+    return _subject(payload)
+
+
+def _subject(payload: dict) -> str:
     sub = payload.get("sub")
     if not sub or not isinstance(sub, str):
         raise HTTPException(status_code=401, detail="Invalid token payload")

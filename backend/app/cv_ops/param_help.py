@@ -293,6 +293,7 @@ OP_PARAM_HELP: dict[str, dict[str, str]] = {
         "point_x_frac": "Foreground point x as a fraction of image width (0–1). Ignored for box prompts.",
         "point_y_frac": "Foreground point y as a fraction of image height (0–1). Ignored for box prompts.",
         "point_label": "1 = foreground point, 0 = background point (subtract from mask).",
+        "points": "Optional list of [x_frac, y_frac, label] prompts (label 1 = include, 0 = exclude, max 16). When set, replaces the single point.",
         "box_x1_frac": "Left edge of box prompt as x-fraction (0–1).",
         "box_y1_frac": "Top edge of box prompt as y-fraction (0–1).",
         "box_x2_frac": "Right edge of box prompt as x-fraction (0–1).",

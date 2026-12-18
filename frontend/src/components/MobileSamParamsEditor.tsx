@@ -26,9 +26,12 @@ export function MobileSamParamsEditor({ paramsJson, onChangeParamsJson }: Props)
 
   const push = (next: typeof parsed) => onChangeParamsJson(emitSamParamsJson(next))
 
+  const included = parsed.points.filter((q) => q[2] === 1).length
   const summary =
     parsed.prompt_type === 'point'
-      ? `${parsed.point_label === 1 ? 'Foreground' : 'Background'} point @ (${parsed.point_x_frac.toFixed(2)}, ${parsed.point_y_frac.toFixed(2)})`
+      ? parsed.points.length > 0
+        ? `${included} include · ${parsed.points.length - included} exclude point${parsed.points.length === 1 ? '' : 's'}`
+        : `${parsed.point_label === 1 ? 'Include' : 'Exclude'} point @ (${parsed.point_x_frac.toFixed(2)}, ${parsed.point_y_frac.toFixed(2)})`
       : `Box (${parsed.box_x1_frac.toFixed(2)}, ${parsed.box_y1_frac.toFixed(2)}) → (${parsed.box_x2_frac.toFixed(2)}, ${parsed.box_y2_frac.toFixed(2)})`
 
   return (
@@ -38,8 +41,7 @@ export function MobileSamParamsEditor({ paramsJson, onChangeParamsJson }: Props)
         <div className="sam-editor__banner-text">
           <strong>Prompt on the preview.</strong>
           <span>
-            Click the Before image to drop a point.{' '}
-            <kbd>Shift</kbd>+click for background. Drag for a box.
+            Click the object in Before. <kbd>Shift</kbd>+click to exclude. Box mode: drag around it.
           </span>
         </div>
       </div>
@@ -79,7 +81,11 @@ export function MobileSamParamsEditor({ paramsJson, onChangeParamsJson }: Props)
         </div>
       </div>
 
-      {parsed.prompt_type === 'point' ? (
+      {parsed.prompt_type === 'point' && parsed.points.length > 0 ? (
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => push({ ...parsed, points: [] })}>
+          Clear points
+        </button>
+      ) : parsed.prompt_type === 'point' ? (
         <div className="sam-editor__grid">
           <label className="sam-editor__field">
             <span>point_x</span>
@@ -119,7 +125,7 @@ export function MobileSamParamsEditor({ paramsJson, onChangeParamsJson }: Props)
               checked={parsed.point_label === 1}
               onChange={(e) => push({ ...parsed, point_label: e.target.checked ? 1 : 0 })}
             />
-            <span>Foreground point</span>
+            <span>Include point</span>
           </label>
         </div>
       ) : (

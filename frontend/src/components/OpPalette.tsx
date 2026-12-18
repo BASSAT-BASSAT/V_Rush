@@ -64,6 +64,7 @@ export function OpPalette({ ops, onAdd, disabled, embedded }: Props) {
   }, [categories, pickedTopic])
 
   const searchQuery = search.trim().toLowerCase()
+  const fewOps = ops.length <= 6
 
   const currentOps = useMemo(() => {
     if (searchQuery) {
@@ -86,8 +87,10 @@ export function OpPalette({ ops, onAdd, disabled, embedded }: Props) {
           return a.label.localeCompare(b.label)
         })
     }
+    // A short palette (Deep Lab has two ops) lists everything instead of hiding ops behind a topic.
+    if (fewOps) return ops
     return topic ? (grouped.get(topic) ?? []) : []
-  }, [searchQuery, topic, grouped, ops])
+  }, [searchQuery, topic, grouped, ops, fewOps])
 
   const searchingAll = Boolean(searchQuery)
 
@@ -122,6 +125,7 @@ export function OpPalette({ ops, onAdd, disabled, embedded }: Props) {
         <p className="op-palette__search-note">Searching every category — topic below only applies when the search box is empty.</p>
       )}
 
+      {!fewOps && (
       <label className="op-palette__field">
         <span className="op-palette__label">Topic</span>
         <select
@@ -138,6 +142,7 @@ export function OpPalette({ ops, onAdd, disabled, embedded }: Props) {
           ))}
         </select>
       </label>
+      )}
 
       <div className="op-palette__methods-head">
         <span className="op-palette__methods-title">{searchingAll ? 'Matches (all topics)' : 'Methods'}</span>

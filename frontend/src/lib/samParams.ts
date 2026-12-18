@@ -11,7 +11,12 @@ export interface SamParamsState {
   box_x2_frac: number
   box_y2_frac: number
   output: SamOutputMode
+  /** Point prompts [x_frac, y_frac, label]; label 1 = include, 0 = exclude. Empty = legacy single point. */
+  points: SamPoint[]
 }
+
+export type SamPoint = [number, number, 0 | 1]
+export const SAM_MAX_POINTS = 16
 
 export const SAM_DEFAULTS: SamParamsState = {
   prompt_type: 'point',
@@ -23,6 +28,7 @@ export const SAM_DEFAULTS: SamParamsState = {
   box_x2_frac: 0.8,
   box_y2_frac: 0.8,
   output: 'overlay',
+  points: [],
 }
 
 export function clamp01(x: number): number {
@@ -50,6 +56,12 @@ export function parseSamParamsJson(json: string): SamParamsState {
       box_x2_frac: clamp01(num(p.box_x2_frac, SAM_DEFAULTS.box_x2_frac)),
       box_y2_frac: clamp01(num(p.box_y2_frac, SAM_DEFAULTS.box_y2_frac)),
       output,
+      points: Array.isArray(p.points)
+        ? p.points
+            .filter((q): q is unknown[] => Array.isArray(q) && q.length >= 2)
+            .slice(0, SAM_MAX_POINTS)
+            .map((q): SamPoint => [clamp01(num(q[0], 0.5)), clamp01(num(q[1], 0.5)), q[2] === 0 ? 0 : 1])
+        : [],
     }
   } catch {
     return { ...SAM_DEFAULTS }
@@ -68,6 +80,7 @@ export function emitSamParamsJson(state: SamParamsState): string {
       box_x2_frac: Number(state.box_x2_frac.toFixed(4)),
       box_y2_frac: Number(state.box_y2_frac.toFixed(4)),
       output: state.output,
+      points: state.points.map(([x, y, l]) => [Number(x.toFixed(4)), Number(y.toFixed(4)), l]),
     },
     null,
     2,

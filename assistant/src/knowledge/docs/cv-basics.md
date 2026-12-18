@@ -1,0 +1,23 @@
+# Computer vision basics
+
+- **Computer vision**: teaching computers to understand images and video: find objects, measure them, track them, or describe them.
+- **Pixel / image**: an image is a grid of pixels; a colour pixel has red, green and blue values from 0 to 255.
+- **Grayscale**: one brightness value per pixel. Many classical methods work on grayscale.
+- **Histogram**: counts how many pixels have each brightness value; shows if an image is dark, bright or low-contrast.
+- **Filtering / blur**: replaces each pixel with a weighted average of its neighbours. Gaussian blur removes noise; median blur removes salt-and-pepper noise.
+- **Edge detection**: finds places where brightness changes sharply. Sobel gives gradients; Canny gives thin, clean edges.
+- **Thresholding**: turns an image into black and white by a cut-off value (Otsu picks it automatically).
+- **Morphology**: erosion shrinks white regions, dilation grows them; opening removes small specks, closing fills small holes.
+- **Segmentation**: labelling which pixels belong to which object or region. Examples: K-Means colour clustering, Watershed, GrabCut, and the MobileSAM model.
+- **Object detection**: finding objects and drawing a bounding box with a class and a confidence score around each. YOLO is a fast detection model family; V-Rush uses YOLO26.
+- **Bounding box**: a rectangle given as x1, y1, x2, y2 (or centre, width, height in YOLO format).
+- **Confidence threshold**: detections below this score are hidden. Lower it to find more objects, raise it to get fewer false alarms.
+- **IoU (Intersection over Union)**: overlap of two boxes divided by their combined area; used to match boxes and to score detectors.
+- **Non-maximum suppression (NMS)**: removes duplicate boxes on the same object.
+- **Classification vs detection vs segmentation**: what is in the image / where each object is (boxes) / exactly which pixels each object covers.
+- **Keypoints and descriptors**: distinctive points (corners, blobs) and a numeric signature for each. SIFT and AKAZE use float descriptors; ORB and BRISK use binary ones.
+- **Feature matching**: pairing keypoints between two images. Lowe's ratio test drops ambiguous matches.
+- **Homography and RANSAC**: a homography maps one flat view onto another; RANSAC estimates it while ignoring wrong matches (outliers).
+- **Re-identification (Re-ID)**: recognising the same person or object again across frames or cameras.
+- **Annotation / labelling**: creating training data by drawing boxes, masks or captions. Common formats: COCO (JSON) and YOLO (one text file per image).
+- **Training data tips**: label consistently, include varied lighting and angles, keep a separate validation set.

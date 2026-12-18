@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { getSupabase } from '../lib/supabase'
 import { useAuth } from '../hooks/useAuth'
 import { MotionToast } from '../motion'
+import {
+  createAgentToken,
+  listAgentTokens,
+  revokeAgentToken,
+  type AgentScope,
+  type AgentTokenMetadata,
+} from '../api/agents'
 
 type ProfileRow = {
   id: string
@@ -31,8 +38,7 @@ function formatJoined(iso: string | null | undefined) {
 }
 
 export function ProfilePage() {
-  const { bypass, session } = useAuth()
-  const navigate = useNavigate()
+  const { bypass, session, accessToken } = useAuth()
   const [row, setRow] = useState<ProfileRow | null>(null)
   const [displayName, setDisplayName] = useState('')
   const [phone, setPhone] = useState('')
@@ -41,13 +47,17 @@ export function ProfilePage() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [agentTokens, setAgentTokens] = useState<AgentTokenMetadata[]>([])
+  const [agentTokenName, setAgentTokenName] = useState('My agent')
+  const [agentScopes, setAgentScopes] = useState<AgentScope[]>([
+    'tools:read',
+    'vision:run',
+  ])
+  const [createdAgentToken, setCreatedAgentToken] = useState<string | null>(null)
+  const [agentBusy, setAgentBusy] = useState(false)
 
   useEffect(() => {
-    if (bypass) {
-      navigate('/', { replace: true })
-      return
-    }
-    if (!session?.user?.id) return
+    if (bypass || !session?.user?.id) return
 
     const sb = getSupabase()
     void sb
@@ -68,7 +78,39 @@ export function ProfilePage() {
         setBio(p.bio ?? '')
         setLoading(false)
       })
-  }, [bypass, session, navigate])
+  }, [bypass, session])
+
+  const refreshAgentTokens = useCallback(async () => {
+    if (!accessToken) return
+    try {
+      setAgentTokens(await listAgentTokens(accessToken))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load agent tokens')
+    }
+  }, [accessToken])
+
+  useEffect(() => {
+    void refreshAgentTokens()
+  }, [refreshAgentTokens])
+
+  const createPersonalAgentToken = useCallback(async () => {
+    if (!accessToken) return
+    setAgentBusy(true)
+    setError(null)
+    try {
+      const result = await createAgentToken(accessToken, {
+        name: agentTokenName.trim() || 'My agent',
+        scopes: agentScopes,
+        expires_in_days: 90,
+      })
+      setCreatedAgentToken(result.token)
+      await refreshAgentTokens()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not create agent token')
+    } finally {
+      setAgentBusy(false)
+    }
+  }, [accessToken, agentTokenName, agentScopes, refreshAgentTokens])
 
   const save = useCallback(async () => {
     if (!session?.user?.id) return
@@ -101,7 +143,30 @@ export function ProfilePage() {
   const uploadCount = row?.studio_image_upload_count ?? 0
   const bioCount = bio.length
 
-  if (bypass) return null
+  if (bypass) {
+    return (
+      <div className="profile-page">
+        <header className="profile-page__intro">
+          <span className="profile-page__eyebrow">Account</span>
+          <h1 className="profile-page__name">Profile</h1>
+        </header>
+        <section className="workspace-notice" aria-labelledby="profile-offline-title">
+          <h2 id="profile-offline-title">Accounts are off in this workspace</h2>
+          <p>
+            Profile details, usage counts and hosted agent tokens are stored with Supabase sign-in,
+            which is disabled here. Everything else runs locally without an account.
+          </p>
+          <p>
+            To connect an MCP client to this machine, run the local stdio server from the backend
+            folder: <code>python -m app.mcp.stdio</code>
+          </p>
+          <div className="workspace-notice__actions">
+            <Link to="/studio" className="btn btn--primary">Open Studio</Link>
+          </div>
+        </section>
+      </div>
+    )
+  }
 
   if (loading) {
     return (
@@ -267,6 +332,120 @@ export function ProfilePage() {
             {saving ? 'Saving…' : 'Save changes'}
           </button>
         </div>
+      </section>
+
+      <section className="profile-page__card" aria-labelledby="profile-agents-title">
+        <header className="profile-page__card-head">
+          <h2 id="profile-agents-title" className="profile-page__card-title">
+            Agent access
+          </h2>
+          <p className="profile-page__card-hint">
+            Create a scoped token for Cursor, Claude, or another MCP client. The raw token is shown once.
+          </p>
+        </header>
+
+        <div className="profile-page__grid">
+          <label className="profile-page__field">
+            <span className="profile-page__label">Token name</span>
+            <input
+              className="profile-page__input"
+              value={agentTokenName}
+              maxLength={80}
+              onChange={(event) => setAgentTokenName(event.target.value)}
+            />
+          </label>
+          <fieldset className="profile-page__field profile-page__agent-scopes">
+            <legend className="profile-page__label">Scopes</legend>
+            {([
+              ['tools:read', 'Discover tools'],
+              ['vision:run', 'Run vision'],
+              ['annotations:write', 'Write annotations'],
+              ['exports:read', 'Read exports'],
+            ] as Array<[AgentScope, string]>).map(([scope, label]) => (
+              <label key={scope}>
+                <input
+                  type="checkbox"
+                  checked={agentScopes.includes(scope)}
+                  onChange={(event) =>
+                    setAgentScopes((current) =>
+                      event.target.checked
+                        ? [...new Set([...current, scope])]
+                        : current.filter((value) => value !== scope),
+                    )
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        </div>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={agentBusy || agentScopes.length === 0}
+          onClick={() => void createPersonalAgentToken()}
+        >
+          {agentBusy ? 'Creating…' : 'Create 90-day token'}
+        </button>
+
+        {createdAgentToken && (
+          <div className="profile-page__token-reveal" role="status">
+            <strong>Copy this token now. It cannot be shown again.</strong>
+            <code>{createdAgentToken}</code>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => void navigator.clipboard.writeText(createdAgentToken)}
+            >
+              Copy token
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => setCreatedAgentToken(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="profile-page__token-list">
+          {agentTokens.map((token) => (
+            <article key={token.id}>
+              <div>
+                <strong>{token.name}</strong>
+                <code>vrush_pat_{token.prefix}_…</code>
+                <span>{token.scopes.join(' · ')}</span>
+              </div>
+              <span>{token.revoked_at ? 'Revoked' : token.last_used_at ? 'Used' : 'Never used'}</span>
+              {!token.revoked_at && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => {
+                    if (!accessToken) return
+                    void revokeAgentToken(accessToken, token.id)
+                      .then(refreshAgentTokens)
+                      .catch((reason: unknown) =>
+                        setError(reason instanceof Error ? reason.message : 'Could not revoke token'),
+                      )
+                  }}
+                >
+                  Revoke
+                </button>
+              )}
+            </article>
+          ))}
+          {agentTokens.length === 0 && <p className="panel-hint">No agent tokens yet.</p>}
+        </div>
+
+        <details className="profile-page__mcp-setup">
+          <summary>MCP client setup</summary>
+          <p>Hosted Streamable HTTP endpoint</p>
+          <code>{`${(import.meta.env.VITE_API_BASE_URL as string | undefined) || window.location.origin}/api/mcp`}</code>
+          <p>Send the token as <code>Authorization: Bearer vrush_pat_…</code>.</p>
+          <p>Local stdio command: <code>python -m app.mcp.stdio</code></p>
+        </details>
       </section>
     </div>
   )

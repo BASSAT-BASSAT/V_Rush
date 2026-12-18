@@ -50,6 +50,15 @@ export interface ProcessResponse {
   sam_mask_png_base64?: string | null
   /** BGR-as-PNG (base64) image fed into that MobileSAM step — same size as the mask; for accurate overlay/cutout refine. */
   sam_subject_png_base64?: string | null
+  /** Per-operation server timing and shape transitions, when supported by the deployment. */
+  step_diagnostics?: Array<{
+    index: number
+    op: string
+    elapsed_ms: number
+    input_shape: number[]
+    output_shape: number[]
+    output_kind: string
+  }>
 }
 
 export interface PipelineStepUI {

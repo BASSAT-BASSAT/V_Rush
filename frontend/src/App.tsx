@@ -1,17 +1,56 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/AppLayout'
-import { AuthScreen } from './components/AuthScreen'
 import { RequireAuth } from './components/RequireAuth'
 import { useAuth } from './hooks/useAuth'
-import { AuthCallbackPage } from './pages/AuthCallbackPage'
-import { AnnotatePage } from './pages/AnnotatePage'
-import { DatasetsPage } from './pages/DatasetsPage'
-import { LandingPage } from './pages/LandingPage'
-import { MatcherPage } from './pages/MatcherPage'
-import { PipelineWorkspaceLayout } from './pages/PipelineWorkspaceLayout'
-import { ProfilePage } from './pages/ProfilePage'
-import { ReferencePage } from './pages/ReferencePage'
 import './App.css'
+import './styles/tokens.css'
+import './styles/foundation.css'
+import './styles/shell.css'
+import './styles/landing.css'
+import './styles/workbench.css'
+
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((module) => ({ default: module.AuthScreen })),
+)
+const AuthCallbackPage = lazy(() =>
+  import('./pages/AuthCallbackPage').then((module) => ({ default: module.AuthCallbackPage })),
+)
+const AnnotatePage = lazy(() =>
+  import('./pages/AnnotatePage').then((module) => ({ default: module.AnnotatePage })),
+)
+const DatasetsPage = lazy(() =>
+  import('./pages/DatasetsPage').then((module) => ({ default: module.DatasetsPage })),
+)
+const LandingPage = lazy(() =>
+  import('./pages/LandingPage').then((module) => ({ default: module.LandingPage })),
+)
+const MatcherPage = lazy(() =>
+  import('./pages/MatcherPage').then((module) => ({ default: module.MatcherPage })),
+)
+const PipelineWorkspaceLayout = lazy(() =>
+  import('./pages/PipelineWorkspaceLayout').then((module) => ({
+    default: module.PipelineWorkspaceLayout,
+  })),
+)
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((module) => ({ default: module.ProfilePage })),
+)
+const ReferencePage = lazy(() =>
+  import('./pages/ReferencePage').then((module) => ({ default: module.ReferencePage })),
+)
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })),
+)
+
+function RouteFallback() {
+  return (
+    <div className="route-fallback" role="status" aria-label="Loading page">
+      <span className="route-fallback__pulse" aria-hidden />
+      <span>Preparing the workspace…</span>
+    </div>
+  )
+}
 
 function App() {
   const { loading } = useAuth()
@@ -27,9 +66,10 @@ function App() {
 
   return (
     <BrowserRouter>
-      <Routes>
-        <Route element={<AppLayout />}>
-          <Route index element={<LandingPage />} />
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route index element={<LandingPage />} />
           <Route
             element={
               <RequireAuth>
@@ -74,9 +114,11 @@ function App() {
             }
           />
           <Route path="signin" element={<AuthScreen />} />
-          <Route path="auth/callback" element={<AuthCallbackPage />} />
-        </Route>
-      </Routes>
+            <Route path="auth/callback" element={<AuthCallbackPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   )
 }

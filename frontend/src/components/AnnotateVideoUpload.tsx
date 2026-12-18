@@ -4,41 +4,40 @@ type Props = {
   disabled: boolean
   extracting: boolean
   progress: string
-  samplingReady: boolean
   sampleFps: number
   maxFrames: number
-  onConfirmSampling: () => void
+  onSampleFpsChange: (fps: number) => void
+  onMaxFramesChange: (frames: number) => void
   onFile: (file: File) => void
-  onNeedSamplingFirst: () => void
 }
 
 export function AnnotateVideoUpload({
   disabled,
   extracting,
   progress,
-  samplingReady,
   sampleFps,
   maxFrames,
-  onConfirmSampling,
+  onSampleFpsChange,
+  onMaxFramesChange,
   onFile,
-  onNeedSamplingFirst,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
+  // Images open at once; a video waits here until its sampling is confirmed.
+  const [pendingVideo, setPendingVideo] = useState<File | null>(null)
 
   const acceptFile = useCallback(
     (file: File | undefined) => {
       if (!file || disabled || extracting) return
-      if (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|mkv|avi)$/i.test(file.name)) {
-        return
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(file.name)
+      const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|avi)$/i.test(file.name)
+      if (isVideo) setPendingVideo(file)
+      else if (isImage) {
+        setPendingVideo(null)
+        onFile(file)
       }
-      if (!samplingReady) {
-        onNeedSamplingFirst()
-        return
-      }
-      onFile(file)
     },
-    [disabled, extracting, samplingReady, onFile, onNeedSamplingFirst],
+    [disabled, extracting, onFile],
   )
 
   const onDrop = useCallback(
@@ -52,55 +51,64 @@ export function AnnotateVideoUpload({
 
   return (
     <div className="annotate-upload">
-      <div className="annotate-upload__step annotate-upload__step--sampling">
-        <div className="annotate-upload__step-head">
-          <span className="annotate-upload__step-num">1</span>
-          <div>
-            <strong>Set sampling before you upload</strong>
-            <p className="panel-hint annotate-upload__step-desc">
-              Frame rate and cap are fixed when the video is processed. Defaults are{' '}
-              <strong>{sampleFps} FPS</strong> and <strong>{maxFrames} frames</strong> until you
-              change them.
-            </p>
+      {pendingVideo && !extracting && (
+        <div className="annotate-upload__step annotate-upload__step--sampling">
+          <strong>Sample frames from {pendingVideo.name}</strong>
+          <div className="annotate__row annotate__row--sampling">
+            <label className="annotate__field">
+              <span className="annotate__label">Frames per second</span>
+              <input
+                type="number"
+                min={0.25}
+                max={30}
+                step={0.25}
+                value={sampleFps}
+                onChange={(e) => onSampleFpsChange(Number(e.target.value))}
+              />
+            </label>
+            <label className="annotate__field">
+              <span className="annotate__label">Max frames</span>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={maxFrames}
+                onChange={(e) => onMaxFramesChange(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <div className="annotate-upload__sampling-actions">
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                onFile(pendingVideo)
+                setPendingVideo(null)
+              }}
+            >
+              Extract frames
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPendingVideo(null)}>
+              Cancel
+            </button>
           </div>
         </div>
-        {!samplingReady && (
-          <button type="button" className="btn btn--sm" onClick={onConfirmSampling}>
-            I&apos;ve set sampling — enable upload
-          </button>
-        )}
-        {samplingReady && (
-          <p className="annotate-upload__ready" role="status">
-            Sampling locked in for next upload · {sampleFps} FPS · max {maxFrames} frames
-          </p>
-        )}
-      </div>
+      )}
 
       <div className="annotate-upload__step">
-        <div className="annotate-upload__step-head">
-          <span className="annotate-upload__step-num">2</span>
-          <strong>Upload video</strong>
-        </div>
         <div
           className={`annotate-upload__dropzone${
             dragOver ? ' annotate-upload__dropzone--over' : ''
-          }${!samplingReady ? ' annotate-upload__dropzone--locked' : ''}${
-            extracting ? ' annotate-upload__dropzone--busy' : ''
-          }`}
+          }${extracting ? ' annotate-upload__dropzone--busy' : ''}`}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
-              if (!samplingReady) onNeedSamplingFirst()
-              else inputRef.current?.click()
+              inputRef.current?.click()
             }
           }}
           onClick={() => {
-            if (!samplingReady) {
-              onNeedSamplingFirst()
-              return
-            }
             inputRef.current?.click()
           }}
           onDragEnter={(e) => {
@@ -113,12 +121,12 @@ export function AnnotateVideoUpload({
           }}
           onDragOver={(e) => e.preventDefault()}
           onDrop={onDrop}
-          aria-disabled={disabled || extracting || !samplingReady}
+          aria-disabled={disabled || extracting}
         >
           <input
             ref={inputRef}
             type="file"
-            accept="video/*,.mp4,.mov,.webm,.mkv,.avi"
+            accept="image/*,video/*,.png,.jpg,.jpeg,.webp,.bmp,.mp4,.mov,.webm,.mkv,.avi"
             className="annotate-upload__input"
             disabled={disabled || extracting}
             onChange={(e) => {
@@ -145,17 +153,12 @@ export function AnnotateVideoUpload({
                 <span className="annotate-upload__progress-bar" />
               </div>
             </>
-          ) : !samplingReady ? (
-            <>
-              <p className="annotate-upload__title">Complete step 1 first</p>
-              <p className="annotate-upload__sub">
-                Adjust sample FPS and max frames, then confirm before choosing a video.
-              </p>
-            </>
           ) : (
             <>
-              <p className="annotate-upload__title">Drop video here or click to browse</p>
-              <p className="annotate-upload__sub">MP4, MOV, WebM · processed in your browser</p>
+              <p className="annotate-upload__title">Drop an image or video here</p>
+              <p className="annotate-upload__sub">
+                PNG, JPEG, WebP open at once · MP4, MOV, WebM ask how many frames to sample
+              </p>
             </>
           )}
         </div>

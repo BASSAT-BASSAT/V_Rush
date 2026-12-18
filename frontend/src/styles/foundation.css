@@ -1,0 +1,218 @@
+html {
+  scroll-behavior: smooth;
+  scroll-padding-block-start: 5rem;
+  scrollbar-gutter: stable;
+}
+
+body {
+  font-family: var(--vr-font-body);
+  background: var(--vr-bg);
+  color: var(--vr-text);
+}
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--vr-font-body);
+}
+
+::selection {
+  background: var(--vr-selection);
+  color: var(--vr-text);
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--vr-focus);
+  outline-offset: 3px;
+}
+
+/* Route headings get programmatic focus for screen readers; they are not interactive. */
+:where(h1, h2)[tabindex="-1"]:focus {
+  outline: none;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}
+
+button,
+input,
+select,
+textarea {
+  font-size: max(1rem, 16px);
+}
+
+@media (min-width: 720px) {
+  button,
+  input,
+  select,
+  textarea {
+    font-size: var(--vr-text-sm);
+  }
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled):active,
+.btn:not([aria-disabled='true']):active {
+  transform: scale(0.96);
+}
+
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link {
+  position: fixed;
+  inset-block-start: var(--vr-space-3);
+  inset-inline-start: var(--vr-space-3);
+  z-index: 9999;
+  padding: var(--vr-space-3) var(--vr-space-4);
+  border-radius: var(--vr-radius-sm);
+  background: var(--vr-text);
+  color: var(--vr-bg);
+  box-shadow: var(--vr-shadow-lg);
+}
+
+.btn {
+  min-block-size: 2.5rem;
+  border-radius: var(--vr-radius-sm);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  transition:
+    transform 150ms var(--vr-ease-out),
+    background-color 150ms var(--vr-ease-out),
+    border-color 150ms var(--vr-ease-out),
+    color 150ms var(--vr-ease-out);
+}
+
+.btn--primary {
+  border-color: var(--vr-accent);
+  background: var(--vr-accent);
+  color: #fff;
+  box-shadow: none;
+}
+
+.btn--primary:hover:not(:disabled) {
+  border-color: var(--vr-accent-strong);
+  background: var(--vr-accent-strong);
+}
+
+[data-theme='dark'] .btn--primary {
+  color: #160f22;
+}
+
+.btn--ghost,
+.btn--secondary {
+  border-color: var(--vr-line);
+  background: var(--vr-surface);
+  color: var(--vr-text);
+}
+
+.btn--ghost:hover:not(:disabled),
+.btn--secondary:hover:not(:disabled) {
+  border-color: var(--vr-line-strong);
+  background: var(--vr-surface-2);
+}
+
+.chip {
+  border-color: var(--vr-line);
+  background: var(--vr-surface-2);
+  color: var(--vr-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip--accent {
+  border-color: color-mix(in srgb, var(--vr-accent) 45%, var(--vr-line));
+  background: var(--vr-accent-soft);
+  color: var(--vr-accent-strong);
+}
+
+.dock-panel,
+.annotate__panel,
+.matcher__panel,
+.datasets__panel {
+  border-color: var(--vr-line);
+  background: var(--vr-surface);
+  box-shadow: var(--vr-shadow-sm);
+  backdrop-filter: none;
+}
+
+.app input,
+.app select,
+.app textarea {
+  border-color: var(--vr-line);
+  background: var(--vr-bg-raised);
+  color: var(--vr-text);
+  caret-color: var(--vr-accent);
+}
+
+.app input::placeholder,
+.app textarea::placeholder {
+  color: var(--vr-text-dim);
+  opacity: 1;
+}
+
+.status-live {
+  min-block-size: 1.25rem;
+  color: var(--vr-text-muted);
+}
+
+.data-number,
+time,
+.landing-stats__value,
+.datasets__file-size {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .btn,
+  .app__nav-link,
+  .theme-toggle,
+  .pipeline-step__action {
+    min-block-size: 2.75rem;
+    min-inline-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

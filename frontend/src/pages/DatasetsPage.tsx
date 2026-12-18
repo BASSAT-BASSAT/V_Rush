@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { getKaggleFile, listKaggleFiles } from '../api/cv'
+import { Link, useNavigate } from 'react-router-dom'
+import { getKaggleFile, listKaggleFiles, searchKaggleDatasets } from '../api/cv'
 import { useAuth } from '../hooks/useAuth'
 import { clearKaggleCreds, loadKaggleCreds, saveKaggleCreds } from '../lib/kaggleCreds'
 import type {
   KaggleCreds,
+  KaggleDatasetSummary,
   KaggleFileInfo,
   KaggleFileListResponse,
   KaggleImageResponse,
@@ -81,6 +82,8 @@ const SAMPLE_SLUGS = [
 
 type PickMode = 'single' | 'pair'
 type SlotKey = 'A' | 'B'
+type FileKindFilter = 'all' | 'images' | 'archives' | 'other'
+type FileSizeFilter = 'all' | 'small' | 'medium' | 'large'
 
 interface LoadedImage {
   base64: string
@@ -124,6 +127,21 @@ export function DatasetsPage() {
   const [files, setFiles] = useState<KaggleFileListResponse | null>(null)
   /** Current folder inside the dataset, '' = root. */
   const [cwd, setCwd] = useState('')
+  const [fileQuery, setFileQuery] = useState('')
+  const [fileKind, setFileKind] = useState<FileKindFilter>('all')
+  const [fileSize, setFileSize] = useState<FileSizeFilter>('all')
+  const [recentSlugs, setRecentSlugs] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem('vrush-kaggle-recent') || '[]')
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, 5) : []
+    } catch {
+      return []
+    }
+  })
+  const [datasetQuery, setDatasetQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<KaggleDatasetSummary[]>([])
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   // ----- picker state ------------------------------------------------------
   const [pickMode, setPickMode] = useState<PickMode>('single')
@@ -145,11 +163,7 @@ export function DatasetsPage() {
 
   // ----- load existing creds ----------------------------------------------
   useEffect(() => {
-    if (bypass) {
-      navigate('/', { replace: true })
-      return
-    }
-    if (!userId) return
+    if (bypass || !userId) return
     let cancelled = false
     setCredsLoading(true)
     loadKaggleCreds(userId)
@@ -170,7 +184,7 @@ export function DatasetsPage() {
     return () => {
       cancelled = true
     }
-  }, [bypass, navigate, userId])
+  }, [bypass, userId])
 
   const onSaveCreds = useCallback(async () => {
     if (!userId) return
@@ -246,7 +260,17 @@ export function DatasetsPage() {
       try {
         const res = await listKaggleFiles(cleaned, creds, accessToken)
         setFiles(res)
-        setSlug(`${res.owner}/${res.name}`)
+        const canonicalSlug = `${res.owner}/${res.name}`
+        setSlug(canonicalSlug)
+        setRecentSlugs((previous) => {
+          const next = [canonicalSlug, ...previous.filter((item) => item !== canonicalSlug)].slice(0, 5)
+          try {
+            window.localStorage.setItem('vrush-kaggle-recent', JSON.stringify(next))
+          } catch {
+            // A blocked storage API should not prevent browsing.
+          }
+          return next
+        })
         if (res.files.length === 0) {
           setBrowseError('Dataset has no files (or none visible to your account).')
         }
@@ -258,6 +282,21 @@ export function DatasetsPage() {
     },
     [creds, accessToken],
   )
+
+  const searchDatasets = useCallback(async () => {
+    if (!creds || !datasetQuery.trim()) return
+    setSearchLoading(true)
+    setSearchError(null)
+    try {
+      const response = await searchKaggleDatasets(datasetQuery.trim(), creds, 1, accessToken)
+      setSearchResults(response.datasets)
+      if (response.datasets.length === 0) setSearchError('No Kaggle datasets matched that search.')
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : 'Dataset search failed')
+    } finally {
+      setSearchLoading(false)
+    }
+  }, [accessToken, creds, datasetQuery])
 
   // ----- load one image (used by both modes) ------------------------------
   const fetchImage = useCallback(
@@ -364,6 +403,28 @@ export function DatasetsPage() {
     [files, cwd],
   )
 
+  const filteredListing = useMemo(() => {
+    const query = fileQuery.trim().toLowerCase()
+    const matchesSize = (size: number) => {
+      if (fileSize === 'small') return size < 1024 * 1024
+      if (fileSize === 'medium') return size >= 1024 * 1024 && size <= 10 * 1024 * 1024
+      if (fileSize === 'large') return size > 10 * 1024 * 1024
+      return true
+    }
+    return {
+      dirs: query || fileKind !== 'all' || fileSize !== 'all' ? [] : listing.dirs,
+      files: listing.files.filter((item) => {
+        const basename = item.path.split('/').pop()?.toLowerCase() || item.path.toLowerCase()
+        const kindMatches =
+          fileKind === 'all' ||
+          (fileKind === 'images' && item.is_image) ||
+          (fileKind === 'archives' && item.is_archive) ||
+          (fileKind === 'other' && !item.is_image && !item.is_archive)
+        return (!query || basename.includes(query)) && kindMatches && matchesSize(item.size)
+      }),
+    }
+  }, [fileKind, fileQuery, fileSize, listing])
+
   const crumbs = useMemo(() => {
     if (!cwd) return []
     const parts = cwd.split('/')
@@ -446,16 +507,43 @@ export function DatasetsPage() {
 
     return (
       <div className="datasets__file-grid">
-        {listing.dirs.map(renderFolder)}
-        {listing.files.map(renderFile)}
-        {listing.dirs.length === 0 && listing.files.length === 0 && (
-          <p className="panel-hint">This folder is empty.</p>
+        {filteredListing.dirs.map(renderFolder)}
+        {filteredListing.files.map(renderFile)}
+        {filteredListing.dirs.length === 0 && filteredListing.files.length === 0 && (
+          <p className="panel-hint">No files match the current folder and filters.</p>
         )}
       </div>
     )
-  }, [files, listing, slotA, slotB, activePath, pickMode, activeLoading, pairLoading, pickSingle, pickPair])
+  }, [files, filteredListing, slotA, slotB, activePath, pickMode, activeLoading, pairLoading, pickSingle, pickPair])
 
-  if (bypass) return null
+  if (bypass) {
+    // Kaggle credentials live on the signed-in user's profile, so this local (auth-free) workspace cannot store them.
+    return (
+      <div className="datasets">
+      <header className="datasets__hero">
+        <span className="datasets__eyebrow">Dataset intake</span>
+        <h1 className="datasets__title">Kaggle datasets</h1>
+        <p className="datasets__lede">
+          Connect your Kaggle account once, then browse any public dataset by slug and send a
+          file straight into Studio or the Matcher. Your API key is stored privately on
+          your profile (RLS-protected) and only sent with your own requests.
+        </p>
+      </header>
+        <section className="workspace-notice" aria-labelledby="datasets-offline-title">
+          <h2 id="datasets-offline-title">Kaggle import needs a signed-in account</h2>
+          <p>
+            This workspace runs without accounts, so there is nowhere private to keep a Kaggle API
+            key. Enable Supabase sign-in to connect Kaggle. Local images and folders still work: add
+            them from the dataset tray in Studio or the Matcher.
+          </p>
+          <div className="workspace-notice__actions">
+            <Link to="/match" className="btn btn--primary">Open Matcher</Link>
+            <Link to="/studio" className="btn btn--ghost">Open Studio</Link>
+          </div>
+        </section>
+      </div>
+    )
+  }
 
   const onlyArchives =
     !!files && files.files.length > 0 && files.files.every((f) => f.is_archive)
@@ -463,9 +551,8 @@ export function DatasetsPage() {
   return (
     <div className="datasets">
       <header className="datasets__hero">
-        <h1 className="datasets__title">
-          Pull images straight from <span className="datasets__title-accent">Kaggle</span>
-        </h1>
+        <span className="datasets__eyebrow">Dataset intake</span>
+        <h1 className="datasets__title">Kaggle datasets</h1>
         <p className="datasets__lede">
           Connect your Kaggle account once, then browse any public dataset by slug and send a
           file straight into Studio or the Matcher. Your API key is stored privately on
@@ -559,6 +646,57 @@ export function DatasetsPage() {
           that lists loose images.
         </p>
 
+        <div className="datasets__search">
+          <label className="datasets__field">
+            <span className="datasets__label">Search public Kaggle datasets</span>
+            <input
+              type="search"
+              className="datasets__input"
+              value={datasetQuery}
+              onChange={(event) => setDatasetQuery(event.target.value)}
+              placeholder="pedestrian tracking, industrial defects…"
+              disabled={!connected || searchLoading}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void searchDatasets()
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={!connected || searchLoading || !datasetQuery.trim()}
+            onClick={() => void searchDatasets()}
+          >
+            {searchLoading ? 'Searching…' : 'Search Kaggle'}
+          </button>
+        </div>
+        {searchError && <div className="banner banner--error">{searchError}</div>}
+        {searchResults.length > 0 && (
+          <ul className="datasets__search-results">
+            {searchResults.map((item) => (
+              <li key={item.ref}>
+                <div>
+                  <strong>{item.title || item.ref}</strong>
+                  <span>{item.ref}</span>
+                  {item.subtitle && <p>{item.subtitle}</p>}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => {
+                    setSlug(item.ref)
+                    void browseDataset(item.ref)
+                  }}
+                >
+                  Browse files
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="datasets__browse-divider"><span>or open by slug</span></div>
+
         <div className="datasets__row datasets__row--browse">
           <input
             type="text"
@@ -597,6 +735,28 @@ export function DatasetsPage() {
             </button>
           ))}
         </div>
+
+        {recentSlugs.length > 0 && (
+          <div className="datasets__recent">
+            <span className="datasets__label">Recent sources</span>
+            <div className="datasets__actions">
+              {recentSlugs.map((recent) => (
+                <button
+                  key={recent}
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={!connected || browseLoading}
+                  onClick={() => {
+                    setSlug(recent)
+                    void browseDataset(recent)
+                  }}
+                >
+                  {recent}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {browseError && <div className="banner banner--error">{browseError}</div>}
 
@@ -645,6 +805,48 @@ export function DatasetsPage() {
                 ? ' Click an image to preview it, or open a folder to drill in.'
                 : ' Click an image to fill slot A, then another to fill slot B. Click again to clear.'}
             </p>
+
+            <div className="datasets__filters" aria-label="Dataset file filters">
+              <label className="datasets__field">
+                <span className="datasets__label">Filename</span>
+                <input
+                  type="search"
+                  className="datasets__input"
+                  value={fileQuery}
+                  onChange={(event) => setFileQuery(event.target.value)}
+                  placeholder="Filter this folder…"
+                />
+              </label>
+              <label className="datasets__field">
+                <span className="datasets__label">Type</span>
+                <select
+                  className="datasets__input"
+                  value={fileKind}
+                  onChange={(event) => setFileKind(event.target.value as FileKindFilter)}
+                >
+                  <option value="all">All types</option>
+                  <option value="images">Images</option>
+                  <option value="archives">Archives</option>
+                  <option value="other">Other files</option>
+                </select>
+              </label>
+              <label className="datasets__field">
+                <span className="datasets__label">Size</span>
+                <select
+                  className="datasets__input"
+                  value={fileSize}
+                  onChange={(event) => setFileSize(event.target.value as FileSizeFilter)}
+                >
+                  <option value="all">Any size</option>
+                  <option value="small">Under 1 MB</option>
+                  <option value="medium">1–10 MB</option>
+                  <option value="large">Over 10 MB</option>
+                </select>
+              </label>
+              <span className="datasets__filter-count" role="status">
+                {filteredListing.files.length} file{filteredListing.files.length === 1 ? '' : 's'} shown
+              </span>
+            </div>
 
             <nav className="datasets__crumbs" aria-label="Folder path">
               <button

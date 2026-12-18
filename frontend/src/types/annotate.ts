@@ -1,4 +1,6 @@
 export type BoxSource = 'yolo26' | 'manual'
+export type SegmentationSource = 'mobile_sam' | 'polygon' | 'brush'
+export type AnnotationMode = 'boxes' | 'segmentation' | 'captions' | 'identities'
 
 export interface AnnotationBox {
   id: string
@@ -9,6 +11,21 @@ export interface AnnotationBox {
   source: BoxSource
   /** Deprecated: captions are stored on ReIdIdentity only; kept for legacy loads. */
   caption: string
+}
+
+export interface AnnotationSegmentation {
+  id: string
+  className: string
+  reidId: string | null
+  /** One or more closed polygon rings in source-image pixel coordinates. */
+  polygons: Array<Array<[number, number]>>
+  /** Optional grayscale PNG data URL for brush/MobileSAM masks. */
+  maskDataUrl: string | null
+  source: SegmentationSource
+  caption: string
+  color: string
+  visible: boolean
+  locked: boolean
 }
 
 export interface ReIdIdentity {
@@ -27,9 +44,13 @@ export interface AnnotatedFrame {
   width: number
   height: number
   boxes: AnnotationBox[]
+  segmentations: AnnotationSegmentation[]
+  caption: string
+  tags: string[]
 }
 
 export interface VideoAnnotationProject {
+  schemaVersion: 2
   id: string
   videoName: string
   width: number
@@ -37,6 +58,8 @@ export interface VideoAnnotationProject {
   durationSec: number
   sampleFps: number
   targetClasses: string[]
+  imageCaption: string
+  tags: string[]
   identities: Record<string, ReIdIdentity>
   frames: AnnotatedFrame[]
   updatedAt: string
@@ -47,6 +70,7 @@ export interface ProjectListItem {
   videoName: string
   frameCount: number
   boxCount: number
+  segmentationCount: number
   identityCount: number
   updatedAt: string
 }

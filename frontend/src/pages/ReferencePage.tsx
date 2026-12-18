@@ -172,12 +172,12 @@ const MATCHER_RESULT_DOCS: { key: string; title: string; body: string }[] = [
 function MatcherReferenceSection() {
   return (
     <section className="ref-page__cat ref-page__cat--matchers">
-      <h3 className="ref-page__cat-title">
+      <h2 className="ref-page__cat-title">
         Local feature matchers
         <span className="ref-page__cat-sub">
           Used in the <Link to="/match">Matcher</Link> window — not part of the pipeline.
         </span>
-      </h3>
+      </h2>
 
       <ul className="ref-page__cards">
         {MATCHER_DOCS.map((m) => (
@@ -225,7 +225,7 @@ function MatcherReferenceSection() {
 
       <div className="ref-page__matcher-extras">
         <article className="ref-card ref-card--wide">
-          <h4 className="ref-card__sub-title">Parameters in the matcher window</h4>
+          <h3 className="ref-card__sub-title">Parameters in the matcher window</h3>
           <dl className="ref-card__param-dl">
             {MATCHER_PARAM_DOCS.map((p) => (
               <div key={p.key}>
@@ -237,7 +237,7 @@ function MatcherReferenceSection() {
         </article>
 
         <article className="ref-card ref-card--wide">
-          <h4 className="ref-card__sub-title">What the result stats mean</h4>
+          <h3 className="ref-card__sub-title">What the result stats mean</h3>
           <dl className="ref-card__param-dl">
             {MATCHER_RESULT_DOCS.map((p) => (
               <div key={p.key}>
@@ -260,8 +260,9 @@ export function ReferencePage() {
     <div className="ref-page">
       {opsError && <div className="banner banner--error">{opsError}</div>}
 
-      <section className="ref-page__intro dock-panel">
-        <h2 className="ref-page__title">Operation reference</h2>
+      <header className="ref-page__intro">
+        <span className="ref-page__eyebrow">Reference</span>
+        <h1 className="ref-page__title">Operation reference</h1>
         <p className="ref-page__lead">
           Each pipeline step maps to a classical OpenCV-style operation on the server. Short labels appear in the palette; here you
           get the full <strong>detail</strong> text, per-parameter hints (same as the pipeline sidebar), and whether the result is a
@@ -276,7 +277,7 @@ export function ReferencePage() {
           </a>{' '}
           for full explanations of SIFT, ORB, AKAZE and BRISK — plus what every slider and stat in the matcher window means.
         </p>
-      </section>
+      </header>
 
       <div className="ref-page__sections">
         <div id="local-matchers">
@@ -285,7 +286,7 @@ export function ReferencePage() {
 
         {grouped.map(([cat, list]) => (
           <section key={cat} className="ref-page__cat">
-            <h3 className="ref-page__cat-title">{categoryLabel(cat)}</h3>
+            <h2 className="ref-page__cat-title">{categoryLabel(cat)}</h2>
             <ul className="ref-page__cards">
               {list.map((op) => (
                 <li key={op.id} className="ref-card">

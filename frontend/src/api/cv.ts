@@ -210,6 +210,7 @@ export interface AnnotationProjectSummary {
   videoName: string
   frameCount: number
   boxCount: number
+  segmentationCount?: number
   identityCount: number
   updatedAt: string | null
 }

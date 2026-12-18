@@ -1,5 +1,5 @@
 /**
- * Manual segmentation: treat black pixels on `overlayCanvas` as a wall, flood-fill
+ * Manual segmentation: treat painted pixels on `overlayCanvas` as a wall, flood-fill
  * from the image border, and zero the binary mask everywhere that is "outside"
  * the closed region (everything not reachable from the edge without crossing black).
  */
@@ -83,8 +83,6 @@ export function cutMaskOutsideBlackLine(
   const t = tmp.getContext('2d')
   if (!t) return { ok: false, reason: 'Could not create scratch canvas.' }
 
-  t.fillStyle = '#ffffff'
-  t.fillRect(0, 0, mw, mh)
   t.drawImage(overlayCanvas, 0, 0, ow, oh, 0, 0, mw, mh)
   const d = t.getImageData(0, 0, mw, mh).data
 
@@ -92,17 +90,14 @@ export function cutMaskOutsideBlackLine(
   let anyStroke = false
   for (let i = 0; i < mw * mh; i++) {
     const o = i * 4
-    const r = d[o]
-    const g = d[o + 1]
-    const b = d[o + 2]
-    const a = d[o + 3]
-    if (a > 40 && r + g + b < 220) {
+    // The overlay holds only strokes, so any painted pixel (any colour) is a wall.
+    if (d[o + 3] > 40) {
       wall[i] = 1
       anyStroke = true
     }
   }
   if (!anyStroke) {
-    return { ok: false, reason: 'Draw a black outline around what you want to keep, then apply again.' }
+    return { ok: false, reason: 'Draw a loop around what you want to keep first.' }
   }
 
   const wallThick = dilateBinary(wall, mw, mh, 2)
@@ -144,8 +139,6 @@ export function cutMaskInsideBlackLine(
   const t = tmp.getContext('2d')
   if (!t) return { ok: false, reason: 'Could not create scratch canvas.' }
 
-  t.fillStyle = '#ffffff'
-  t.fillRect(0, 0, mw, mh)
   t.drawImage(overlayCanvas, 0, 0, ow, oh, 0, 0, mw, mh)
   const d = t.getImageData(0, 0, mw, mh).data
 
@@ -153,17 +146,14 @@ export function cutMaskInsideBlackLine(
   let anyStroke = false
   for (let i = 0; i < mw * mh; i++) {
     const o = i * 4
-    const r = d[o]
-    const g = d[o + 1]
-    const b = d[o + 2]
-    const a = d[o + 3]
-    if (a > 40 && r + g + b < 220) {
+    // The overlay holds only strokes, so any painted pixel (any colour) is a wall.
+    if (d[o + 3] > 40) {
       wall[i] = 1
       anyStroke = true
     }
   }
   if (!anyStroke) {
-    return { ok: false, reason: 'Draw a black outline around what you want to remove, then apply again.' }
+    return { ok: false, reason: 'Draw a loop around what you want to remove first.' }
   }
 
   const wallThick = dilateBinary(wall, mw, mh, 2)

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Braces, FlaskConical, ShieldCheck } from 'lucide-react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getSupabase } from '../lib/supabase'
@@ -121,6 +122,19 @@ export function AuthScreen() {
 
   return (
     <div className="auth-screen">
+      <aside className="auth-screen__context" aria-label="V-Rush workspace overview">
+        <p className="auth-screen__eyebrow">Optical evidence lab</p>
+        <h1>Keep the experiment attached to the result.</h1>
+        <p>
+          Sign in to persist dataset connections and your research profile while local recipes and
+          annotations stay under your control.
+        </p>
+        <ul>
+          <li><FlaskConical aria-hidden /><span>Visual pipeline inspection</span></li>
+          <li><Braces aria-hidden /><span>Portable recipes and manifests</span></li>
+          <li><ShieldCheck aria-hidden /><span>User-scoped workspace data</span></li>
+        </ul>
+      </aside>
       <div className="auth-screen__panel">
         <p className="auth-screen__eyebrow">V-Rush</p>
         <h2 className="auth-screen__title">{mode === 'signin' ? 'Sign in' : 'Create account'}</h2>

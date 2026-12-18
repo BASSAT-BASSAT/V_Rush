@@ -2,23 +2,18 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 from typing import Any
 
-import cv2
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.auth_deps import require_user
 from app.config import settings
-from app.cv_ops.executor import execute_pipeline
 from app.cv_ops.registry import list_ops_public
-from app.cv_ops.validate import validate_pipeline
-from app.processing.encode_image import encode_bgr_for_download
-from app.processing.io_image import ImageDecodeError, decode_image_bytes
-from app.processing.stats import image_stats
-from app.schemas import DetectionItem, ImageStats, OpInfo, OpsListResponse, ProcessResponse
+from app.processing.io_image import ImageDecodeError
+from app.schemas import OpInfo, OpsListResponse, ProcessResponse
+from app.services.vision import run_pipeline_bytes
 
 # Routes are defined without ``/api`` in the path; ``main`` mounts this router twice:
 # ``prefix="/api"`` → ``/api/ops`` (browser, local dev behind proxy)
@@ -56,6 +51,32 @@ def get_ops(_user_id: str = Depends(require_user)) -> OpsListResponse:
     return OpsListResponse(ops=ops)
 
 
+@router.get("/capabilities")
+def get_capabilities(_user_id: str = Depends(require_user)) -> dict[str, Any]:
+    """Unified, cache-friendly description of features exposed by this deployment."""
+    operations = list_ops_public()
+    op_ids = {item["id"] for item in operations}
+    return {
+        "schema": "vrush-capabilities-v1",
+        "operations": {"count": len(operations), "ids": sorted(op_ids)},
+        "models": {
+            "yolo26": {"registered": "yolo26_detect" in op_ids},
+            "mobile_sam": {"registered": "mobile_sam" in op_ids},
+        },
+        "matcher": {"algorithms": ["sift", "orb", "akaze", "brisk"]},
+        "annotation": {
+            "local_disk_enabled": (
+                os.getenv("ENABLE_LOCAL_ANNOTATIONS", "").strip().lower() in {"1", "true", "yes", "on"}
+                or bool(os.getenv("LOCAL_ANNOTATIONS_DIR", "").strip())
+            )
+        },
+        "limits": {
+            "max_image_bytes": settings.max_image_bytes,
+            "max_image_dimension": settings.max_image_dimension,
+        },
+    }
+
+
 @router.post("/process", response_model=ProcessResponse)
 async def process_image(
     _user_id: str = Depends(require_user),
@@ -69,23 +90,14 @@ async def process_image(
 
     data = await file.read()
     try:
-        decoded = decode_image_bytes(
+        return run_pipeline_bytes(
             data,
-            max_bytes=settings.max_image_bytes,
-            max_dimension=settings.max_image_dimension,
+            raw_steps,
+            filename=file.filename or "image.png",
+            content_type=file.content_type or "image/png",
         )
-    except ImageDecodeError as e:
+    except (ImageDecodeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-
-    try:
-        validated = validate_pipeline(raw_steps)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-    before_stats = ImageStats(**image_stats(decoded.bgr))
-
-    try:
-        result = execute_pipeline(decoded.bgr, validated)
     except RuntimeError as e:
         detail = str(e)
         if "ultralytics" in detail.lower() or "mobilesam" in detail.lower():
@@ -94,45 +106,3 @@ async def process_image(
                 detail=detail,
             ) from e
         raise
-    h, w = result.image_bgr.shape[:2]
-
-    try:
-        out_bytes, out_mime = encode_bgr_for_download(
-            result.image_bgr,
-            filename=file.filename,
-            content_type=file.content_type,
-        )
-    except RuntimeError:
-        raise HTTPException(status_code=500, detail="Failed to encode output image") from None
-    b64 = base64.b64encode(out_bytes).decode("ascii")
-
-    applied = [{"op": oid, "params": dict(params)} for oid, params in validated.steps]
-
-    det_models = [DetectionItem(**d) for d in result.detections]
-    after_stats = ImageStats(**image_stats(result.image_bgr))
-
-    sam_mask_b64: str | None = None
-    sam_subject_b64: str | None = None
-    if result.sam_mask_u8 is not None:
-        ok, buf = cv2.imencode(".png", result.sam_mask_u8)
-        if ok:
-            sam_mask_b64 = base64.b64encode(buf.tobytes()).decode("ascii")
-    if result.sam_subject_bgr is not None:
-        ok, buf = cv2.imencode(".png", result.sam_subject_bgr)
-        if ok:
-            sam_subject_b64 = base64.b64encode(buf.tobytes()).decode("ascii")
-
-    return ProcessResponse(
-        image_base64=b64,
-        mime=out_mime,
-        warnings=result.warnings,
-        width=w,
-        height=h,
-        pipeline_applied=applied,
-        last_output_kind=result.last_output_kind,
-        detections=det_models,
-        before_stats=before_stats,
-        after_stats=after_stats,
-        sam_mask_png_base64=sam_mask_b64,
-        sam_subject_png_base64=sam_subject_b64,
-    )

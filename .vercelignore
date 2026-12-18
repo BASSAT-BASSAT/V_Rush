@@ -1,0 +1,16 @@
+# The Vercel CLI uploads everything not listed here; keep local secrets and junk out of deploys.
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+kernellab.env
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+backend/annotations
+assistant
+.claude
+.impeccable
+docs

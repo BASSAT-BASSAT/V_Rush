@@ -9,9 +9,6 @@
     },
     {
       "name": "Aly, Rokayya"
-    },
-    {
-      "name": "Elkerdany, Seifeldin"
     }
   ],
   "keywords": [
@@ -22,7 +19,7 @@
     "object detection",
     "feature matching"
   ],
-  "license": "MIT",
+  "license": "other-closed",
   "publication_date": "2026-10-04",
   "version": "0.2.2",
   "related_identifiers": [

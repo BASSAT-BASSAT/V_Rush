@@ -28,11 +28,11 @@ export function identityHotkeyBadge(listIndex: number): string | null {
 }
 
 export function defaultDisplayNameForReidId(id: string, fallbackIndex: number): string {
-  const match = id.match(/_(\d+)$/)
-  if (match) {
-    return `Person ${Number.parseInt(match[1], 10)}`
-  }
-  return `Person ${fallbackIndex + 1}`
+  // "person_2" → "Person 2", "traffic_light_3" → "Traffic light 3" (custom labels keep their name).
+  const match = id.match(/^(.*)_(\d+)$/)
+  const base = (match?.[1] || 'person').replace(/_/g, ' ')
+  const n = match ? Number.parseInt(match[2], 10) : fallbackIndex + 1
+  return `${base.charAt(0).toUpperCase()}${base.slice(1)} ${n}`
 }
 
 /** Drop Re-ID entries that no box on any frame references. */
@@ -44,6 +44,9 @@ export function pruneUnusedIdentities(
   for (const frame of frames) {
     for (const box of frame.boxes) {
       used.add(box.reidId)
+    }
+    for (const segmentation of frame.segmentations) {
+      if (segmentation.reidId) used.add(segmentation.reidId)
     }
   }
   const next: Record<string, ReIdIdentity> = {}
