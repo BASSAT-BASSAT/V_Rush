@@ -1,7 +1,11 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-block-start: 5rem;
-  scrollbar-gutter: stable;
+  scrollbar-width: none; /* page still scrolls (wheel, touch, keys); the bar is just hidden */
+}
+
+html::-webkit-scrollbar {
+  display: none;
 }
 
 body {

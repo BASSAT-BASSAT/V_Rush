@@ -178,7 +178,11 @@
   background: var(--vr-shell-rail);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+}
+
+.app__rail::-webkit-scrollbar {
+  display: none;
 }
 
 .app__rail .app__nav {
