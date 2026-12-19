@@ -10,39 +10,48 @@ export function sceneAllowed(): boolean {
   if (nav.connection?.saveData) return false
   if (/(^|-)2g$/.test(nav.connection?.effectiveType ?? '')) return false
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false
-  // Phones get the static illustration: the 3D chunk is ~250 kB gzipped.
   if (window.matchMedia?.('(max-width: 48rem)').matches) return false
   return true
 }
 
-/** True once the page is idle and the device can afford the 3D scene. */
-export function useDeferredScene(timeoutMs = 2500): boolean {
+/** True once the page can mount the landing WebGL scene (after intro when applicable). */
+export function useDeferredScene(introWaitMs = 3200): boolean {
   const [ready, setReady] = useState(false)
+
   useEffect(() => {
     if (!sceneAllowed()) return
-    let cancel = () => {}
-    const schedule = () => {
-      const go = () => setReady(true)
-      if ('requestIdleCallback' in window) {
-        const id = window.requestIdleCallback(go, { timeout: timeoutMs })
-        cancel = () => window.cancelIdleCallback(id)
-        return
-      }
-      // Safari has no requestIdleCallback (TS narrows window to never here).
-      const id = globalThis.setTimeout(go, 600)
-      cancel = () => globalThis.clearTimeout(id)
+
+    let cancelled = false
+    const go = () => {
+      if (!cancelled) setReady(true)
     }
-    // Loading three.js while the opening intro plays makes the intro stutter: wait until it has gone.
+
+    let introTimer: ReturnType<typeof setTimeout> | undefined
+    let startTimer: ReturnType<typeof setTimeout> | undefined
+
+    const arm = () => {
+      // requestIdleCallback can stall in background tabs and embedded previews; use a short timer.
+      startTimer = globalThis.setTimeout(go, 280)
+    }
+
     if (document.querySelector('.intro')) {
-      const onDone = () => schedule()
+      const onDone = () => arm()
       window.addEventListener(INTRO_DONE_EVENT, onDone, { once: true })
+      introTimer = globalThis.setTimeout(arm, introWaitMs)
       return () => {
+        cancelled = true
         window.removeEventListener(INTRO_DONE_EVENT, onDone)
-        cancel()
+        if (introTimer !== undefined) globalThis.clearTimeout(introTimer)
+        if (startTimer !== undefined) globalThis.clearTimeout(startTimer)
       }
     }
-    schedule()
-    return () => cancel()
-  }, [timeoutMs])
+
+    arm()
+    return () => {
+      cancelled = true
+      if (startTimer !== undefined) globalThis.clearTimeout(startTimer)
+    }
+  }, [introWaitMs])
+
   return ready
 }

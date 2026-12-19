@@ -6,6 +6,7 @@
   display: grid;
   gap: var(--vr-space-3);
   margin-block: var(--vr-space-4);
+  min-width: 0;
 }
 
 .tool-panel {
@@ -45,6 +46,8 @@
   padding: 0 var(--vr-space-4) var(--vr-space-4);
   display: grid;
   gap: var(--vr-space-3);
+  min-width: 0;
+  overflow-x: clip;
 }
 
 .tool-panel__subhead {
@@ -87,20 +90,34 @@
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
   gap: var(--vr-space-2) var(--vr-space-3);
+  min-width: 0;
 }
-.form-grid--wide { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.form-grid--wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.form-grid--sweep {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 36rem) {
+  .form-grid--sweep {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .form-grid__full { grid-column: 1 / -1; }
 .form-grid label {
   display: grid;
   gap: 0.25rem;
+  min-width: 0;
   font-size: var(--vr-text-xs);
   color: var(--vr-text-muted);
 }
 .form-grid input,
 .form-grid select,
 .form-grid textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: var(--vr-text-sm);
   color: var(--vr-text);
@@ -109,6 +126,14 @@
   border-radius: var(--vr-radius-sm);
   padding: 0.4rem 0.55rem;
   min-height: 36px;
+}
+.form-grid input[type='number'] {
+  padding-inline-end: 0.35rem;
+  -moz-appearance: textfield;
+}
+.form-grid input[type='number']::-webkit-outer-spin-button,
+.form-grid input[type='number']::-webkit-inner-spin-button {
+  margin: 0;
 }
 
 .data-table {

@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useLocation, useOutletContext } from 'react-router-dom'

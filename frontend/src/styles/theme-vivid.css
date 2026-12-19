@@ -1041,14 +1041,46 @@ input[type='range'] {
   color: #fff !important;
 }
 
+.assistant-chat .bpComposerContainer {
+  margin: 0.45rem 0.65rem 0.7rem !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  gap: 0.45rem !important;
+  align-items: flex-end !important;
+}
+
+/* One pill for typing — Botpress also paints an outer frame; keep only this edge. */
 .assistant-chat .bpComposerInputContainer {
+  flex: 1;
+  min-height: 2.65rem;
+  padding: 0.35rem 0.55rem 0.35rem 0.75rem !important;
   border: 1px solid var(--vr-line) !important;
-  border-radius: 1rem !important;
+  border-radius: 999px !important;
+  background: var(--vr-bg-raised) !important;
+  box-shadow: none !important;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 .assistant-chat .bpComposerInputContainer:focus-within {
   border-color: var(--vr-accent) !important;
-  box-shadow: 0 0 0 3px var(--vr-accent-soft);
+  box-shadow: 0 0 0 3px var(--vr-accent-soft) !important;
+}
+
+.assistant-chat .bpComposerInputContainer textarea,
+.assistant-chat .bpComposerInputContainer input,
+.assistant-chat .bpComposerInput {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  resize: none !important;
+}
+
+/* Speech is enabled in Botpress but flaky in-browser; use text until the bot is reconfigured. */
+.assistant-chat .bpComposerVoiceButton,
+.assistant-chat [class*='ComposerVoice'],
+.assistant-chat [class*='VoiceButton'] {
+  display: none !important;
 }
 
 .assistant-chat .bpComposerSendButton {
@@ -1077,9 +1109,11 @@ input[type='range'] {
   box-shadow: 0 10px 30px -10px rgb(20 184 166 / 0.8), 0 0 0 1px rgb(255 255 255 / 0.15) !important;
   transition: transform 200ms ease, box-shadow 200ms ease;
 }
-.assistant-chat .bpFabContainer:hover {
-  transform: scale(1.06);
-  box-shadow: 0 14px 34px -10px rgb(219 39 119 / 0.85), 0 0 0 1px rgb(255 255 255 / 0.25) !important;
+@media (hover: hover) {
+  .assistant-chat .bpFabContainer:hover {
+    transform: scale(1.04);
+    box-shadow: 0 14px 34px -10px rgb(20 184 166 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.25) !important;
+  }
 }
 /* Botpress's unnamed loading/body layers paint near-black; let the themed container show through. */
 .assistant-chat .bpContainer > div > div:not([class*='bp']) {

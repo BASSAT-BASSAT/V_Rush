@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import {
   ArrowRight,
   Bot,
@@ -15,7 +15,8 @@ import sourceImage from '../assets/vision-intersection.webp'
 import crosswalkImage from '../assets/vision-crosswalk.webp'
 import industrialImage from '../assets/vision-industrial.webp'
 import type { AppLayoutOutlet } from '../types/layout'
-import { useDeferredScene } from '../lib/deferredScene'
+import { sceneAllowed, useDeferredScene } from '../lib/deferredScene'
+import '../styles/landing.css'
 
 const OpticalStackScene = lazy(() => import('../components/landing/OpticalStackScene'))
 
@@ -25,7 +26,14 @@ function StaticOpticalStack() {
       <span className="optical-scene__sheet optical-scene__sheet--one" />
       <span className="optical-scene__sheet optical-scene__sheet--two" />
       <div className="optical-scene__frame">
-        <img src={sourceImage} alt="" width="1800" height="1201" fetchPriority="high" />
+        <img
+          src={sourceImage}
+          alt=""
+          width="1800"
+          height="1201"
+          fetchPriority="high"
+          decoding="async"
+        />
         <span className="optical-scene__box optical-scene__box--one" />
         <span className="optical-scene__box optical-scene__box--two" />
         <span className="optical-scene__box optical-scene__box--three" />
@@ -39,6 +47,11 @@ export function LandingPage() {
   const ctx = useOutletContext<AppLayoutOutlet | undefined>()
   const opCount = ctx?.ops.length || 78
 
+  useEffect(() => {
+    if (!sceneAllowed()) return
+    void import('../components/landing/OpticalStackScene')
+  }, [])
+
   return (
     <main className="landing">
       <section className="revamp-hero" aria-labelledby="landing-title">
@@ -48,8 +61,9 @@ export function LandingPage() {
             <span className="text-gradient">see, inspect, and reproduce.</span>
           </h1>
           <p>
-            Build classical and model-backed image pipelines, compare local features, and create
-            video Re-ID datasets—without losing the parameters or evidence behind the result.
+            Build classical and model-backed image pipelines, compare local features, and annotate
+            images or video with boxes, masks, and identities—without losing the parameters or
+            evidence behind the result.
           </p>
           <div className="revamp-hero__actions">
             <Link to="/studio" className="btn btn--primary">

@@ -7,15 +7,16 @@
 .revamp-hero {
   min-height: calc(100svh - 4.25rem);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(25rem, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 0.94fr) minmax(26rem, 1.06fr);
+  align-items: start;
   gap: clamp(2rem, 5vw, 5rem);
-  padding-block: clamp(1.5rem, 4vw, 4rem);
+  padding-block: clamp(1rem, 2.5vw, 2.25rem);
 }
 
 .revamp-hero__copy {
   position: relative;
   z-index: 1;
+  padding-block-start: clamp(0.25rem, 2.5vh, 1.5rem);
 }
 
 .revamp-hero h1 {
@@ -73,8 +74,10 @@
 
 .revamp-hero__visual {
   position: relative;
-  align-self: stretch;
-  min-height: clamp(26rem, 46vw, 54rem);
+  align-self: start;
+  block-size: clamp(28rem, 50vw, 58rem);
+  min-block-size: clamp(28rem, 50vw, 58rem);
+  margin-block-start: clamp(-2.5rem, -5vh, -0.75rem);
   margin-inline-end: calc(-1 * clamp(1.25rem, 3vw, 3rem));
   isolation: isolate;
 }
@@ -92,10 +95,35 @@
 
 /* The 3D deck floats on the page: no frame, panel or shadow around it. */
 .optical-scene--webgl {
+  display: block;
   border: 0;
   background: transparent;
   box-shadow: none;
   overflow: visible;
+}
+
+.revamp-hero__visual .optical-scene--webgl,
+.revamp-hero__visual .optical-scene--webgl canvas {
+  width: 100%;
+  height: 100%;
+}
+
+/* Grounding glow under the fanned deck so cards read as floating in depth. */
+.optical-scene--webgl::after {
+  content: '';
+  position: absolute;
+  inset: auto 8% 6%;
+  block-size: 28%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--vr-accent) 22%, transparent) 0%,
+    color-mix(in srgb, var(--vr-cyan) 12%, transparent) 45%,
+    transparent 72%
+  );
+  filter: blur(12px);
+  pointer-events: none;
+  z-index: -1;
 }
 
 .optical-scene--webgl canvas {
@@ -103,30 +131,13 @@
   height: 100% !important;
 }
 
-/* Labels pinned to the 3D cards (drei <Html>): step chip on each card, class tag on each box. */
+/* 3D stack labels: styled in theme-vivid.css (pill chips + detection tags). */
 .optical-scene__step,
 .optical-scene__tag {
-  display: inline-block;
   transform: translateY(-100%);
   white-space: nowrap;
-  font: 600 0.62rem / 1 var(--vr-font-data);
-  letter-spacing: 0.04em;
   pointer-events: none;
   user-select: none;
-}
-
-.optical-scene__step {
-  margin-top: -0.4rem;
-  padding: 0.3rem 0.45rem;
-  color: var(--vr-text);
-  background: color-mix(in srgb, var(--vr-canvas), transparent 10%);
-  border: 1px solid var(--vr-line-strong);
-  text-transform: uppercase;
-}
-
-.optical-scene__step b {
-  color: var(--vr-cyan);
-  font-weight: 700;
 }
 
 .optical-scene__tag {
@@ -542,6 +553,9 @@
   }
 
   .revamp-hero__visual {
+    align-self: stretch;
+    block-size: auto;
+    margin-block-start: 0;
     min-height: min(40rem, 72vw);
   }
 
@@ -566,7 +580,11 @@
   }
 
   .revamp-hero {
-    padding-block: 3rem;
+    padding-block: 1.5rem 3rem;
+  }
+
+  .revamp-hero__copy {
+    padding-block-start: 0;
   }
 
   .revamp-hero h1 {

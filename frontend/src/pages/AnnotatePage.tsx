@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnnotateCanvas } from '../components/AnnotateCanvas'
 import { AnnotateReviewPanel } from '../components/AnnotateReviewPanel'

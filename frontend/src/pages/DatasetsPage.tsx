@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getKaggleFile, listKaggleFiles, searchKaggleDatasets } from '../api/cv'

@@ -7,9 +7,6 @@ import './App.css'
 import './styles/tokens.css'
 import './styles/foundation.css'
 import './styles/shell.css'
-import './styles/landing.css'
-import './styles/workbench.css'
-import './styles/tools.css'
 import './styles/theme-vivid.css'
 
 const AuthScreen = lazy(() =>

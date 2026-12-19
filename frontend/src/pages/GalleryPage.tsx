@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { GitFork, LibraryBig, Play, Search, Star, Trash2, Upload } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'

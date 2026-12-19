@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useMemo } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { categoryLabel } from '../cv/categoryLabels'

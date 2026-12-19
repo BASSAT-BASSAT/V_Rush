@@ -199,20 +199,57 @@ function Card({
   plane: THREE.BufferGeometry
   children: ReactNode
 }) {
+  const glow = useMemo(() => new THREE.Color(accent), [accent])
   return (
     <group ref={cardRef}>
-      {/* Slab: a rounded block in the stage colour, slightly larger than the image so it shows as a rim. */}
-      <RoundedBox args={[CARD_W + 0.08, CARD_H + 0.08, 0.08]} radius={0.04} smoothness={4} position={[0, 0, -0.045]}>
+      {/* Soft stage-colored halo — depth without a solid candy slab. */}
+      <mesh position={[0, 0, -0.055]}>
+        <planeGeometry args={[CARD_W + 0.28, CARD_H + 0.22]} />
+        <meshBasicMaterial
+          color={glow}
+          transparent
+          opacity={0.2}
+          depthWrite={false}
+          toneMapped={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+      <mesh position={[CARD_W * 0.38, CARD_H * 0.34, -0.1]}>
+        <sphereGeometry args={[0.07, 14, 14]} />
+        <meshBasicMaterial
+          color={glow}
+          transparent
+          opacity={0.45}
+          depthWrite={false}
+          toneMapped={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+      {/* Graphite frame with a subtle accent edge-light. */}
+      <RoundedBox args={[CARD_W + 0.055, CARD_H + 0.055, 0.052]} radius={CORNER} smoothness={6} position={[0, 0, -0.028]}>
         <meshStandardMaterial
-          color={accent}
-          roughness={0.35}
-          metalness={0.15}
-          emissive={accent}
-          emissiveIntensity={0.35}
+          color="#121820"
+          roughness={0.38}
+          metalness={0.45}
+          emissive={glow}
+          emissiveIntensity={0.12}
         />
       </RoundedBox>
-      <mesh geometry={plane}>{children}</mesh>
-      <Html position={[-CARD_W / 2 + 0.02, CARD_H / 2 + 0.06, 0.01]} zIndexRange={[20, 10]} pointerEvents="none">
+      {/* Thin accent rim for legible pipeline stage color. */}
+      <RoundedBox args={[CARD_W + 0.068, CARD_H + 0.068, 0.054]} radius={CORNER + 0.008} smoothness={6} position={[0, 0, -0.027]}>
+        <meshStandardMaterial
+          color={glow}
+          roughness={0.25}
+          metalness={0.55}
+          transparent
+          opacity={0.58}
+          depthWrite={false}
+        />
+      </RoundedBox>
+      <mesh geometry={plane} position={[0, 0, 0.01]}>
+        {children}
+      </mesh>
+      <Html position={[-CARD_W / 2 + 0.02, CARD_H / 2 + 0.06, 0.02]} zIndexRange={[20, 10]} pointerEvents="none">
         <span className="optical-scene__step" style={{ ['--step-accent' as string]: accent }}>
           <b>{index}</b> {title}
         </span>
@@ -227,8 +264,8 @@ function Deck({ pointer, hover }: { pointer: RefObject<[number, number]>; hover:
   const cards = useRef<Array<THREE.Group | null>>([])
   const spread = useRef(0)
   const viewport = useThree((s) => s.viewport)
-  // The fanned deck is about 5 × 3.7 world units; scale it to fit the hero box with a margin.
-  const fit = Math.min(viewport.width / 5.4, viewport.height / 4.3)
+  // The fanned deck is about 5 × 3.7 world units; tight fit so it reads large in the hero.
+  const fit = Math.min(viewport.width / 4.65, viewport.height / 3.65)
 
   const plane = useMemo(() => roundedPlane(CARD_W, CARD_H, CORNER), [])
   const shadow = useMemo(() => shadowTexture(), [])
@@ -251,8 +288,8 @@ function Deck({ pointer, hover }: { pointer: RefObject<[number, number]>; hover:
     if (!g) return
     const [px, py] = pointer.current ?? [0, 0]
     const idle = state.clock.elapsedTime * 0.9
-    g.rotation.y = THREE.MathUtils.damp(g.rotation.y, -0.4 + px * 0.28 + Math.sin(idle) * 0.06, 6, delta)
-    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, 0.16 - py * 0.18 + Math.cos(idle * 0.8) * 0.03, 6, delta)
+    g.rotation.y = THREE.MathUtils.damp(g.rotation.y, -0.48 + px * 0.32 + Math.sin(idle) * 0.05, 6, delta)
+    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, 0.2 - py * 0.2 + Math.cos(idle * 0.8) * 0.035, 6, delta)
     g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(idle * 0.9) * 0.06, 5, delta)
 
     // Fan out on load, a little further while the pointer is over the deck.
@@ -267,7 +304,7 @@ function Deck({ pointer, hover }: { pointer: RefObject<[number, number]>; hover:
   })
 
   return (
-    <group scale={fit} position={[-0.3 * fit, 0.12 * fit, 0]}>
+    <group scale={fit} position={[-0.18 * fit, -0.2 * fit, 0]}>
       {/* Soft contact shadow under the deck; outside the tilt so it stays on the "floor". */}
       <mesh position={[0.1, -1.55, -0.4]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[5.2, 2.2]} />
@@ -314,6 +351,19 @@ function Deck({ pointer, hover }: { pointer: RefObject<[number, number]>; hover:
 /** Detection boxes + scan line, glued to the front card's live position. */
 function FrontOverlays({ cards }: { cards: RefObject<Array<THREE.Group | null>> }) {
   const g = useRef<THREE.Group>(null)
+  const [reduceMotion, setReduceMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReduceMotion(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
   useFrame(() => {
     const front = cards.current?.[2]
     if (g.current && front) g.current.position.copy(front.position)
@@ -321,9 +371,9 @@ function FrontOverlays({ cards }: { cards: RefObject<Array<THREE.Group | null>> 
   return (
     <group ref={g}>
       {DETECTIONS.map((d) => (
-        <DetectionBox key={d.color} {...d} />
+        <DetectionBox key={d.label} {...d} />
       ))}
-      <ScanLine />
+      {!reduceMotion && <ScanLine />}
     </group>
   )
 }
@@ -362,11 +412,15 @@ export default function OpticalStackScene() {
       <Canvas
         dpr={dpr}
         frameloop={visible ? 'always' : 'never'}
-        camera={{ position: [0, 0, 6], fov: 38 }}
+        camera={{ position: [0.12, -0.08, 5.35], fov: 34 }}
         gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
+        style={{ width: '100%', height: '100%', display: 'block' }}
       >
-        <ambientLight intensity={0.9} />
-        <directionalLight position={[3, 4, 5]} intensity={1.2} />
+        <ambientLight intensity={0.65} />
+        <directionalLight position={[4, 6, 5]} intensity={1.35} color="#f0fffe" />
+        <directionalLight position={[-5, -2, -3]} intensity={0.55} color="#c4b5fd" />
+        <pointLight position={[-2.5, 1.5, 3]} intensity={0.9} color="#2ee6b0" distance={12} />
+        <pointLight position={[2.8, -1.2, 2]} intensity={0.65} color="#ff4fa3" distance={11} />
         <Suspense fallback={null}>
           <Deck pointer={pointer} hover={hover} />
           <PerformanceMonitor

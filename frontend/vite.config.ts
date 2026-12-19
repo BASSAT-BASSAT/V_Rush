@@ -33,17 +33,33 @@ function siteUrlPlugin(mode: string): Plugin {
 }
 
 // https://vite.dev/config/
+function vendorChunk(id: string): string | undefined {
+  if (!id.includes('node_modules')) return undefined
+  if (id.includes('@botpress')) return 'vendor-botpress'
+  if (id.includes('@react-three') || /[\\/]three[\\/]/.test(id)) return 'vendor-three'
+  if (id.includes('@supabase')) return 'vendor-supabase'
+  if (id.includes('motion')) return 'vendor-motion'
+  return undefined
+}
+
 export default defineConfig(({ mode }) => ({
   envDir: resolveEnvDir(),
   plugins: [react(), siteUrlPlugin(mode)],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: vendorChunk,
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.VRUSH_API_PROXY ?? 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
       '/health': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.VRUSH_API_PROXY ?? 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
     },

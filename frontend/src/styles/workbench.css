@@ -196,6 +196,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 0.8rem;
   padding: 1rem;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 .recipe-panel__head {
@@ -229,6 +231,7 @@
 .recipe-panel__field {
   display: grid;
   gap: 0.35rem;
+  min-width: 0;
   color: var(--vr-text-muted);
   font-size: var(--vr-text-xs);
   font-weight: 700;
@@ -236,7 +239,10 @@
 
 .recipe-panel__field input,
 .recipe-panel__field select {
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 2.45rem;
   padding: 0.55rem 0.65rem;
   color: var(--vr-text);

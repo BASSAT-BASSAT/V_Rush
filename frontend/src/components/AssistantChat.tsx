@@ -104,7 +104,8 @@ export default function AssistantChat({ initialOpen = false }: { initialOpen?: b
           height: win.height,
           borderRadius: '1.1rem',
           overflow: 'hidden',
-          boxShadow: 'var(--vr-shadow-lg), 0 0 0 1px rgb(167 139 250 / 0.35), 0 24px 60px -24px rgb(147 51 234 / 0.6)',
+          border: '1px solid var(--vr-line)',
+          boxShadow: 'var(--vr-shadow-lg)',
         }}
         aria-hidden={!open}
         {...({ closeWindow: closeChat } satisfies CloseWindowProp)}

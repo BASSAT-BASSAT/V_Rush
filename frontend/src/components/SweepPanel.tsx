@@ -121,8 +121,8 @@ export function SweepPanel({ file, steps, opsById, accessToken, disabled, onAppl
           <p className="panel-hint">{t('Add a step with a numeric parameter (e.g. Gaussian blur ksize) to sweep it.')}</p>
         ) : (
           <>
-            <div className="form-grid">
-              <label>
+            <div className="form-grid form-grid--sweep">
+              <label className="form-grid__full">
                 <span>{t('Step')}</span>
                 <select value={chosen?.step.key ?? ''} onChange={(e) => choose(e.target.value)} disabled={running}>
                   {candidates.map((c) => (

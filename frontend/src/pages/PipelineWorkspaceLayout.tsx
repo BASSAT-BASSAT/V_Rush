@@ -1,3 +1,4 @@
+import '../styles/loadWorkspace'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { Link2, Redo2, Undo2 } from 'lucide-react'
