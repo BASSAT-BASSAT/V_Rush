@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ThemeContext } from './theme-context'
 import type { ThemeContextValue, ThemeMode } from './theme-types'
 
-const STORAGE_KEY = 'kernellab-theme'
+// Renamed from 'kernellab-theme' when light became the default, so earlier saved 'dark' values don't carry over.
+const STORAGE_KEY = 'vrush-theme'
 
 function readStored(): ThemeMode {
-  if (typeof window === 'undefined') return 'dark'
-  return window.localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  if (typeof window === 'undefined') return 'light'
+  return window.localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -17,7 +18,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     window.localStorage.setItem(STORAGE_KEY, theme)
     const meta = document.querySelector('meta[name="theme-color"]')
     if (meta) {
-      meta.setAttribute('content', theme === 'light' ? '#f5f0ff' : '#0a0614')
+      meta.setAttribute('content', theme === 'light' ? '#e9fbf5' : '#050608')
     }
   }, [theme])
 
