@@ -1,10 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 import {
   BookOpen,
   Database,
-  FlaskConical,
   House,
-  LogOut,
+  LibraryBig,
   Menu,
   ScanSearch,
   Tags,
@@ -12,17 +11,23 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { BrandLogo } from './BrandLogo'
+import { UserMenu } from './UserMenu'
+import { ChatLauncher } from './ChatLauncher'
+import { CommandPalette, type PaletteRoute } from './CommandPalette'
+import { NavLink, useLocation, useOutlet } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { fetchOps } from '../api/cv'
 import { NewsletterForm } from './NewsletterForm'
+import { LanguageToggle } from './LanguageToggle'
+import { ShortcutsOverlay } from './ShortcutsOverlay'
+import { useI18n } from '../i18n/context'
 import { ThemeToggle } from './ThemeToggle'
 import { WaveBackdrop } from './WaveBackdrop'
 import { useAuth } from '../hooks/useAuth'
 import type { AppLayoutOutlet } from '../types/layout'
 
 // Loaded on demand so the chat bundle never delays first paint.
-const AssistantChat = lazy(() => import('./AssistantChat'))
 
 export function AppLayout() {
   const { bypass, session, accessToken, signOut } = useAuth()
@@ -31,11 +36,14 @@ export function AppLayout() {
   const [opsError, setOpsError] = useState<string | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const routeRef = useRef<HTMLDivElement | null>(null)
+  const { t } = useI18n()
 
   const isLanding = location.pathname === '/'
   const isStudio =
     location.pathname.startsWith('/studio') || location.pathname.startsWith('/lab')
-  const needsOps = isStudio || location.pathname.startsWith('/reference')
+  // The Ctrl+K palette also needs the op list, but only once someone opens it.
+  const [paletteWantsOps, setPaletteWantsOps] = useState(false)
+  const needsOps = isStudio || location.pathname.startsWith('/reference') || paletteWantsOps
 
   useEffect(() => {
     if (!needsOps) return
@@ -53,6 +61,7 @@ export function AppLayout() {
       '/datasets': 'Datasets — V-Rush',
       '/annotate': 'Annotate — V-Rush',
       '/reference': 'Reference — V-Rush',
+      '/gallery': 'Recipe gallery — V-Rush',
       '/profile': 'Profile — V-Rush',
       '/signin': 'Sign in — V-Rush',
       '/auth/callback': 'Completing sign in — V-Rush',
@@ -69,19 +78,10 @@ export function AppLayout() {
   }, [location.pathname])
 
   const outletCtx: AppLayoutOutlet = { ops, opsError, accessToken }
+  // Capture the routed element per render: AnimatePresence keeps the *old* element while it exits, so the
+  // outgoing page stays itself instead of rendering (and mounting) the incoming route inside the fading box.
+  const outlet = useOutlet(outletCtx)
 
-  // Fetch the (large) chat bundle only once the browser is idle after first load.
-  const [chatReady, setChatReady] = useState(false)
-  useEffect(() => {
-    if (!import.meta.env.VITE_BOTPRESS_CLIENT_ID) return
-    const ready = () => setChatReady(true)
-    if ('requestIdleCallback' in window) {
-      const id = window.requestIdleCallback(ready, { timeout: 4000 })
-      return () => window.cancelIdleCallback(id)
-    }
-    const id = setTimeout(ready, 2500)
-    return () => clearTimeout(id)
-  }, [])
   const reduced = useReducedMotion()
   // Group all auth-callback / signin paths together so that internal sub-state
   // changes don't re-fire the page transition.
@@ -97,16 +97,17 @@ export function AppLayout() {
     icon: ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: boolean }>
     active?: boolean
   }> = [
-    { to: '/', label: 'Home', icon: House },
-    { to: '/studio', label: 'Studio', icon: Workflow, active: isStudio },
-    { to: '/match', label: 'Matcher', icon: ScanSearch },
-    { to: '/datasets', label: 'Datasets', icon: Database },
-    { to: '/annotate', label: 'Annotate', icon: Tags },
-    { to: '/reference', label: 'Reference', icon: BookOpen },
+    { to: '/', label: t('Home'), icon: House },
+    { to: '/studio', label: t('Studio'), icon: Workflow, active: isStudio },
+    { to: '/match', label: t('Matcher'), icon: ScanSearch },
+    { to: '/datasets', label: t('Datasets'), icon: Database },
+    { to: '/annotate', label: t('Annotate'), icon: Tags },
+    { to: '/gallery', label: t('Gallery'), icon: LibraryBig },
+    { to: '/reference', label: t('Reference'), icon: BookOpen },
   ]
 
   const navigation = (
-    <nav className="app__nav" aria-label="Primary">
+    <nav className="app__nav" aria-label={t('Primary')}>
       {navItems.map(({ to, label, icon: Icon, active }) => (
         <NavLink
           key={to}
@@ -128,7 +129,7 @@ export function AppLayout() {
           onClick={() => setMobileNavOpen(false)}
         >
           <UserRound size={18} strokeWidth={1.8} aria-hidden />
-          <span>Profile</span>
+          <span>{t('Profile')}</span>
         </NavLink>
       )}
     </nav>
@@ -137,7 +138,7 @@ export function AppLayout() {
   return (
     <div className={`app${isLanding ? ' app--landing' : ' app--workspace'}`}>
       <a className="skip-link visually-hidden" href="#main-content">
-        Skip to content
+        {t('Skip to content')}
       </a>
       {isLanding && <WaveBackdrop />}
 
@@ -145,8 +146,8 @@ export function AppLayout() {
         <header className="app__header">
           <div className="app__header-inner">
             <NavLink to="/" className="brand__link" end aria-label="V-Rush home">
-              <span className="brand__mark" aria-hidden>
-                <FlaskConical size={21} strokeWidth={1.9} />
+              <span className="brand__mark brand__mark--logo" aria-hidden>
+                <BrandLogo size={40} />
               </span>
               <span className="brand__title">V-Rush</span>
               {isLanding && <span className="brand__descriptor">Computer vision workbench</span>}
@@ -156,29 +157,31 @@ export function AppLayout() {
 
             <div className="app__header-actions">
               {isStudio && ops.length > 0 && (
-                <span className="app__capability-count">{ops.length} operations ready</span>
+                <span className="app__capability-count">{t('{n} operations ready', { n: ops.length })}</span>
               )}
+              <CommandPalette routes={navItems as PaletteRoute[]} ops={ops} onOpen={() => setPaletteWantsOps(true)} />
+              {!isLanding && <ShortcutsOverlay />}
+              <LanguageToggle />
               <ThemeToggle />
               {!bypass && session ? (
-                <div className="app__user" aria-label="Account controls">
-                  <span className="app__user-email">{session.user.email}</span>
-                  <button
-                    type="button"
-                    className="app__icon-action"
-                    onClick={() => void signOut()}
-                    aria-label="Sign out"
-                  >
-                    <LogOut size={18} aria-hidden />
-                  </button>
-                </div>
+                <UserMenu
+                  email={session.user.email ?? ''}
+                  name={
+                    (session.user.user_metadata?.full_name as string | undefined) ??
+                    (session.user.user_metadata?.name as string | undefined) ??
+                    null
+                  }
+                  avatarUrl={(session.user.user_metadata?.avatar_url as string | undefined) ?? null}
+                  onSignOut={() => void signOut()}
+                />
               ) : (
                 !bypass && (
                   <NavLink to="/signin" className="btn btn--primary btn--sm app__signin">
-                    Sign in
+                    {t('Sign in')}
                   </NavLink>
                 )
               )}
-              {!isLanding && (
+              {(
                 <button
                   type="button"
                   className="app__mobile-nav-toggle"
@@ -188,7 +191,7 @@ export function AppLayout() {
                 >
                   {mobileNavOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
                   <span className="visually-hidden">
-                    {mobileNavOpen ? 'Close navigation' : 'Open navigation'}
+                    {mobileNavOpen ? t('Close navigation') : t('Open navigation')}
                   </span>
                 </button>
               )}
@@ -197,19 +200,19 @@ export function AppLayout() {
         </header>
 
         <div className="app__body">
-          {!isLanding && (
+          {(
             <aside
               id="workspace-navigation"
-              className={`app__rail${mobileNavOpen ? ' app__rail--open' : ''}`}
+              className={`app__rail${isLanding ? ' app__rail--landing' : ''}${mobileNavOpen ? ' app__rail--open' : ''}`}
             >
-              <div className="app__rail-label">Workspace</div>
+              <div className="app__rail-label">{t('Workspace')}</div>
               {navigation}
               <div className="app__rail-meta">
                 <span
                   className={`app__health-dot${opsError ? ' app__health-dot--warn' : ''}`}
                   aria-hidden
                 />
-                <span>{opsError ? 'Capabilities unavailable' : 'Local workspace ready'}</span>
+                <span>{opsError ? t('Capabilities unavailable') : t('Local workspace ready')}</span>
               </div>
             </aside>
           )}
@@ -230,7 +233,7 @@ export function AppLayout() {
                     : { duration: 0.28, ease: [0.16, 0.84, 0.32, 1] }
                 }
               >
-                <Outlet context={outletCtx} />
+                {outlet}
               </motion.div>
             </AnimatePresence>
 
@@ -253,11 +256,7 @@ export function AppLayout() {
           </div>
         </div>
       </div>
-      {chatReady && (
-        <Suspense fallback={null}>
-          <AssistantChat />
-        </Suspense>
-      )}
+      <ChatLauncher />
     </div>
   )
 }

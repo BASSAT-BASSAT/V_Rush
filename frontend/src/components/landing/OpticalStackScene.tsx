@@ -172,10 +172,11 @@ function Deck({ pointer }: { pointer: RefObject<[number, number]> }) {
     const g = group.current
     if (!g) return
     const [px, py] = pointer.current ?? [0, 0]
-    const idle = state.clock.elapsedTime * 0.45
-    g.rotation.y = THREE.MathUtils.damp(g.rotation.y, -0.42 + px * 0.22 + Math.sin(idle) * 0.03, 4, delta)
-    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, 0.1 - py * 0.14 + Math.cos(idle * 0.8) * 0.015, 4, delta)
-    g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(idle * 0.9) * 0.04, 3, delta)
+    // Idle sway: ~1.1 rad/s with visible amplitude; snappy pointer follow (damp 8).
+    const idle = state.clock.elapsedTime * 1.1
+    g.rotation.y = THREE.MathUtils.damp(g.rotation.y, -0.42 + px * 0.3 + Math.sin(idle) * 0.09, 8, delta)
+    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, 0.1 - py * 0.2 + Math.cos(idle * 0.8) * 0.045, 8, delta)
+    g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(idle * 0.9) * 0.08, 6, delta)
   })
 
   // Back to front: source → edges → detection, fanned on a diagonal so every stage stays readable.

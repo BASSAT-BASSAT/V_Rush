@@ -60,6 +60,8 @@ class StepDiagnostic(BaseModel):
     input_shape: list[int]
     output_shape: list[int]
     output_kind: str
+    # Small JPEG (base64) of this step's output; present only when step previews are requested.
+    thumbnail_base64: str | None = None
 
 
 class ProcessResponse(BaseModel):
@@ -77,6 +79,8 @@ class ProcessResponse(BaseModel):
     sam_mask_png_base64: str | None = None
     sam_subject_png_base64: str | None = None
     step_diagnostics: list[StepDiagnostic] = Field(default_factory=list)
+    # True when the response came from the in-memory result cache.
+    cached: bool = False
 
 
 # =========================

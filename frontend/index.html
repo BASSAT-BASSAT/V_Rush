@@ -4,14 +4,44 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0a0614" />
+    <meta name="theme-color" content="#0a0614" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f2ff" media="(prefers-color-scheme: light)" />
+    <meta
+      name="description"
+      content="V-Rush is a computer vision workbench: build OpenCV and YOLO pipelines, compare features, and create Re-ID datasets you can see, inspect and reproduce."
+    />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="apple-mobile-web-app-title" content="V-Rush" />
+
+    <!-- Link previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="V-Rush" />
+    <meta property="og:title" content="V-Rush — computer vision workbench" />
+    <meta
+      property="og:description"
+      content="Computer vision experiments you can see, inspect, and reproduce. 78 OpenCV ops, YOLO26, MobileSAM and feature matching in your browser."
+    />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:image" content="__SITE_URL__/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="V-Rush logo — an eye drawn in scan lines — with the tagline" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="V-Rush — computer vision workbench" />
+    <meta
+      name="twitter:description"
+      content="Computer vision experiments you can see, inspect, and reproduce."
+    />
+    <meta name="twitter:image" content="__SITE_URL__/og-image.png" />
     <script>
       (function () {
         var t = localStorage.getItem('kernellab-theme');
         document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
       })();
     </script>
-    <title>V-Rush — CV playground</title>
+    <title>V-Rush — computer vision workbench</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

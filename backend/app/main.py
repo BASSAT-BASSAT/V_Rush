@@ -23,6 +23,7 @@ from app.api.match_routes import router as match_router
 from app.api.routes import router
 from app.config import settings
 from app.mcp.server import hosted_mcp, hosted_mcp_app
+from app.observability import request_logging_middleware, telemetry_router
 
 
 @asynccontextmanager
@@ -44,6 +45,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-VRush-Cache", "Retry-After"],
 )
 
 app.include_router(router, prefix="/api")
@@ -51,12 +53,14 @@ app.include_router(match_router, prefix="/api")
 app.include_router(kaggle_router, prefix="/api")
 app.include_router(annotate_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
+app.include_router(telemetry_router, prefix="/api")
 # Stripped paths for hosts (e.g. Vercel Services ``routePrefix: /api``) that forward ``/api/ops`` as ``/ops``.
 app.include_router(router, prefix="")
 app.include_router(match_router, prefix="")
 app.include_router(kaggle_router, prefix="")
 app.include_router(annotate_router, prefix="")
 app.include_router(agent_router, prefix="")
+app.include_router(telemetry_router, prefix="")
 app.mount("/api/mcp", hosted_mcp_app, name="mcp")
 app.mount("/mcp", hosted_mcp_app, name="mcp-stripped")
 
@@ -67,6 +71,7 @@ async def _mcp_no_slash(request, call_next):
     if request.scope["path"] in ("/api/mcp", "/mcp"):
         request.scope["path"] += "/"
     return await call_next(request)
+app.middleware("http")(request_logging_middleware)
 # ``GET /health`` is provided by ``router`` (``api_health``) on the no-prefix mount; keep for Docker probes.
 
 

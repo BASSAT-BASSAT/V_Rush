@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import { AnimatePresence, Reorder, useReducedMotion } from 'motion/react'
+import { useI18n } from '../i18n/context'
+import { OpExplain } from './OpExplain'
 import { MobileSamParamsEditor } from './MobileSamParamsEditor'
 import { Yolo26ParamsEditor } from './Yolo26ParamsEditor'
 import type { OpInfo, PipelineStepUI } from '../types/cv'
@@ -29,6 +32,8 @@ export function PipelineStack({
   runningIdx,
 }: Props) {
   const reduced = useReducedMotion()
+  const { t } = useI18n()
+  const [explainKey, setExplainKey] = useState<string | null>(null)
 
   return (
     <div className="pipeline-stack" data-stack="root">
@@ -99,24 +104,34 @@ export function PipelineStack({
                   <span className="pipeline-stack__idx">{idx + 1}</span>
                   <span className="pipeline-stack__name">{meta?.label ?? s.op}</span>
                   <div className="pipeline-stack__actions">
-                    <button type="button" className="icon-btn" title="Up" onClick={() => onMove(s.key, -1)} disabled={idx === 0}>
+                    <button
+                      type="button"
+                      className={`icon-btn${explainKey === s.key ? ' icon-btn--on' : ''}`}
+                      title={t('Explain this step')}
+                      aria-expanded={explainKey === s.key}
+                      onClick={() => setExplainKey((k) => (k === s.key ? null : s.key))}
+                    >
+                      ?<span className="visually-hidden">{t('Explain this step')}</span>
+                    </button>
+                    <button type="button" className="icon-btn" title={t('Move up')} onClick={() => onMove(s.key, -1)} disabled={idx === 0}>
                       ↑
                     </button>
                     <button
                       type="button"
                       className="icon-btn"
-                      title="Down"
+                      title={t('Move down')}
                       onClick={() => onMove(s.key, 1)}
                       disabled={idx === steps.length - 1}
                     >
                       ↓
                     </button>
-                    <button type="button" className="icon-btn icon-btn--danger" title="Remove" onClick={() => onRemove(s.key)}>
+                    <button type="button" className="icon-btn icon-btn--danger" title={t('Remove')} onClick={() => onRemove(s.key)}>
                       ×
                     </button>
                   </div>
                 </div>
                 {meta?.description && <p className="pipeline-stack__blurb">{meta.description}</p>}
+                {explainKey === s.key && <OpExplain op={s.op} meta={meta} paramsJson={s.paramsJson} />}
                 {showMath && mathDoc && (
                   <p className="pipeline-stack__math" aria-label="Operation formula">
                     <strong>Math:</strong> {mathDoc}

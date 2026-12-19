@@ -9,6 +9,8 @@ import './styles/foundation.css'
 import './styles/shell.css'
 import './styles/landing.css'
 import './styles/workbench.css'
+import './styles/tools.css'
+import './styles/theme-vivid.css'
 
 const AuthScreen = lazy(() =>
   import('./components/AuthScreen').then((module) => ({ default: module.AuthScreen })),
@@ -35,6 +37,9 @@ const PipelineWorkspaceLayout = lazy(() =>
 )
 const ProfilePage = lazy(() =>
   import('./pages/ProfilePage').then((module) => ({ default: module.ProfilePage })),
+)
+const GalleryPage = lazy(() =>
+  import('./pages/GalleryPage').then((module) => ({ default: module.GalleryPage })),
 )
 const ReferencePage = lazy(() =>
   import('./pages/ReferencePage').then((module) => ({ default: module.ReferencePage })),
@@ -101,6 +106,14 @@ function App() {
             element={
               <RequireAuth>
                 <AnnotatePage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="gallery"
+            element={
+              <RequireAuth>
+                <GalleryPage />
               </RequireAuth>
             }
           />

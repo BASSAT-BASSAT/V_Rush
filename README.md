@@ -88,6 +88,31 @@ classical image processing as well as optional model-backed operations.
   </tr>
 </table>
 
+### Studio tools — inspect, compare, reproduce
+
+| Tool | What it does |
+| --- | --- |
+| **Intermediate results** | Thumbnail of every step from the same run; click one to re-run up to that step at full resolution. |
+| **A/B compare** | Pin a run as A, change the pipeline, run B — side-by-side outputs, a difference heatmap, mean abs. difference, PSNR, and timing. |
+| **Parameter sweep** | Run one numeric parameter across up to 9 values and pick the best from a grid. |
+| **Live preview** | Re-runs automatically after edits (`Alt+L`); stale requests are cancelled. |
+| **Undo / redo** | `Ctrl+Z` / `Ctrl+Shift+Z` for every pipeline edit; typing in one parameter box is a single undo step. |
+| **Share links** | `Alt+S` copies `/studio?r=…` — the compressed, validated recipe travels in the URL. |
+| **Run history** | Each run is kept locally with its recipe, input SHA-256, timing, and a thumbnail; export as one report. |
+| **Run on video** | Samples frames in the browser, runs the pipeline on each, and exports MP4/WebM or a frame ZIP. |
+| **Examples & lessons** | Ready-made recipes on bundled photos, plus four guided lessons checked automatically against the real result. |
+| **Explain this step** | The op's documentation, its convolution kernel for the current parameters, and a link to the OpenCV docs. |
+
+Press `?` anywhere in the workspace for the keyboard shortcuts. The interface is available in
+English and Arabic (right-to-left); untranslated deep pages fall back to English.
+
+### Recipe gallery
+
+`/gallery` lists recipes published by signed-in users: search by name, description, or tag;
+open one in Studio, fork it into your local library, or star it. It needs the
+`20261218120000_public_recipe_gallery.sql` migration (`npx supabase db push`). Star counts are
+maintained by a trigger and cannot be written by clients.
+
 ### Matcher — compare two images
 
 Drop in two images and compare them with local feature methods:
@@ -107,6 +132,11 @@ than treating every descriptor match as reliable.
 
 Open **[`/annotate`](https://v-rush.vercel.app/annotate)** to label still images or
 sampled video frames for training, retrieval, and captioning workflows.
+
+**Review and tracking tools:** appearance-aware Re-ID (clothing-colour descriptors plus box
+overlap, re-finds people hidden for up to 8 frames), keyframe interpolation for track gaps, a
+review panel (class balance, empty frames, tiny or low-confidence boxes, broken tracks), keyword
+search over captions and identities, and a keyboard-accessible box table with numeric coordinates.
 
 <table>
   <tr>
@@ -149,6 +179,8 @@ frames/             # sampled JPEGs
 labels/             # YOLO-normalized boxes
 segments/           # YOLO-normalized polygons
 masks/              # binary/raster segmentation masks
+voc/                # Pascal VOC XML per frame
+cvat_annotations.xml  # CVAT for images 1.1 (boxes + polygons, track_id attribute)
 classes.txt
 data.yaml
 ```
@@ -246,6 +278,23 @@ flowchart LR
 | CV engine | OpenCV, NumPy | Classical operations, matching, statistics, encoding |
 | Inference | ONNX Runtime | YOLO26 detection and optional MobileSAM segmentation |
 | Persistence | Supabase Auth and Postgres | Optional accounts, profiles, and usage logging |
+
+### Deployment budget and guardrails
+
+The Python function must stay under Vercel's 250 MB limit (OpenCV, ONNX Runtime, NumPy and the
+three ONNX models already use most of it), so v0.3 adds **no Python dependencies**. Heavy new work
+runs in the browser — Web Workers for histograms and difference maps, canvas-based video
+encoding, colour-descriptor Re-ID. The backend gains only standard-library features:
+
+- **Step previews** — `step_previews=true` on `/api/process` returns a ~5 kB JPEG per step.
+- **Result cache** — identical image + pipeline requests are answered from memory (`X-VRush-Cache: hit`).
+- **Rate limits** — per user per minute, tighter for YOLO/MobileSAM; `429` with `Retry-After`.
+- **Structured logs** — one JSON line per request with an `X-Request-ID`, plus browser errors via
+  `POST /api/telemetry/client-error`, all visible in the Vercel log stream.
+
+Cache and limits live in each warm function instance (no Redis), and are configured with the
+`VRUSH_RATE_*` / `VRUSH_CACHE_*` variables in `backend/.env.example`. CI fails a build whose Linux
+Python bundle plus models exceeds 250 MB.
 
 ## Repository map
 
@@ -401,7 +450,11 @@ Build and lint the frontend:
 cd frontend
 npm run build
 npm run lint
+npm test
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs all of the above on every push and pull request,
+plus a Vercel bundle-size check for the Python function.
 
 ## Acknowledgments
 

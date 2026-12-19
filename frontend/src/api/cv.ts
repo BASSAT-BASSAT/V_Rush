@@ -40,18 +40,28 @@ export async function fetchOps(accessToken?: string | null): Promise<OpInfo[]> {
   return data.ops as OpInfo[]
 }
 
+export interface ProcessOptions {
+  /** Cancel the request (e.g. a newer live-preview run supersedes it). */
+  signal?: AbortSignal
+  /** Ask the server for a small JPEG of every intermediate step. */
+  stepPreviews?: boolean
+}
+
 export async function processImage(
   file: File,
   pipeline: unknown[],
   accessToken?: string | null,
+  options: ProcessOptions = {},
 ): Promise<ProcessResponse> {
   const form = new FormData()
   form.append('file', file)
   form.append('pipeline', JSON.stringify(pipeline))
+  if (options.stepPreviews) form.append('step_previews', 'true')
   const res = await fetch(`${base()}/api/process`, {
     method: 'POST',
     headers: authHeaders(accessToken),
     body: form,
+    signal: options.signal,
   })
   if (!res.ok) {
     // Try to extract FastAPI's ``{ "detail": ... }`` JSON first; fall back to raw text
@@ -81,6 +91,9 @@ export async function processImage(
         : ' — the backend is temporarily unreachable. Try again in a few seconds.'
     } else if (res.status === 503) {
       hint = ' — a model is not available on this server (e.g. MobileSAM ONNX weights not committed yet).'
+    } else if (res.status === 429) {
+      const retry = res.headers.get('Retry-After')
+      hint = retry ? ` — wait ${retry} s before running again.` : ' — slow down and try again shortly.'
     } else if (res.status === 413) {
       hint = ' — the image is too large for the server (see MAX_IMAGE_BYTES).'
     }

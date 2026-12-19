@@ -15,6 +15,7 @@ import sourceImage from '../assets/vision-intersection.webp'
 import crosswalkImage from '../assets/vision-crosswalk.webp'
 import industrialImage from '../assets/vision-industrial.webp'
 import type { AppLayoutOutlet } from '../types/layout'
+import { useDeferredScene } from '../lib/deferredScene'
 
 const OpticalStackScene = lazy(() => import('../components/landing/OpticalStackScene'))
 
@@ -34,6 +35,7 @@ function StaticOpticalStack() {
 }
 
 export function LandingPage() {
+  const showScene = useDeferredScene()
   const ctx = useOutletContext<AppLayoutOutlet | undefined>()
   const opCount = ctx?.ops.length || 78
 
@@ -42,7 +44,8 @@ export function LandingPage() {
       <section className="revamp-hero" aria-labelledby="landing-title">
         <div className="revamp-hero__copy">
           <h1 id="landing-title">
-            Computer vision experiments you can see, inspect, and reproduce.
+            Computer vision experiments you can{' '}
+            <span className="text-gradient">see, inspect, and reproduce.</span>
           </h1>
           <p>
             Build classical and model-backed image pipelines, compare local features, and create
@@ -74,11 +77,15 @@ export function LandingPage() {
         </div>
 
         <div className="revamp-hero__visual">
-          <SceneBoundary fallback={<StaticOpticalStack />}>
-            <Suspense fallback={<StaticOpticalStack />}>
-              <OpticalStackScene />
-            </Suspense>
-          </SceneBoundary>
+          {showScene ? (
+            <SceneBoundary fallback={<StaticOpticalStack />}>
+              <Suspense fallback={<StaticOpticalStack />}>
+                <OpticalStackScene />
+              </Suspense>
+            </SceneBoundary>
+          ) : (
+            <StaticOpticalStack />
+          )}
           <div className="revamp-hero__readout" aria-hidden>
             <span>INPUT 1800 × 1201</span>
             <span>YOLO26 · 3 PEOPLE</span>

@@ -1,33 +1,29 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Fab, Webchat } from '@botpress/webchat'
 import { useTheme } from '../hooks/useTheme'
-import { chatWindowRect, clampBubble, BUBBLE } from '../lib/chatPlacement'
+import { chatWindowRect, clampBubble, savedBubblePosition, BUBBLE, BUBBLE_STORAGE_KEY } from '../lib/chatPlacement'
 
 /** Botpress webchat client ID (public; identifies the bot's webchat, grants no account access). */
 const CLIENT_ID = import.meta.env.VITE_BOTPRESS_CLIENT_ID as string | undefined
-const STORAGE_KEY = 'vrush.chatBubble'
 const DRAG_THRESHOLD = 5
+
+/**
+ * <Webchat> forwards extra props to its inner <Chat>, whose header X calls `closeWindow`.
+ * The prop is missing from Webchat's published types, so it is passed through this cast;
+ * without it the X button renders but does nothing.
+ */
+type CloseWindowProp = { closeWindow?: () => void }
 
 function viewport() {
   return { w: window.innerWidth, h: window.innerHeight }
 }
 
-function initialPosition() {
-  const vp = viewport()
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as { x: number; y: number } | null
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) return clampBubble(saved, vp)
-  } catch {
-    /* corrupt value: fall back to the default corner */
-  }
-  return clampBubble({ x: vp.w - BUBBLE - 20, y: vp.h - BUBBLE - 20 }, vp)
-}
-
 /** Floating V-Rush helper: answers "where is X" and basic computer vision questions. Drag the bubble to move it. */
-export default function AssistantChat() {
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState(initialPosition)
+export default function AssistantChat({ initialOpen = false }: { initialOpen?: boolean }) {
+  const [open, setOpen] = useState(initialOpen)
+  const [pos, setPos] = useState(() => savedBubblePosition())
   const [vp, setVp] = useState(viewport)
+  const bubble = useRef<HTMLDivElement>(null)
   const drag = useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean } | null>(null)
   const { theme } = useTheme()
 
@@ -68,12 +64,18 @@ export default function AssistantChat() {
       return
     }
     setPos((p) => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(p))
+      localStorage.setItem(BUBBLE_STORAGE_KEY, JSON.stringify(p))
       return p
     })
   }
 
   const win = chatWindowRect(pos, vp)
+
+  const closeChat = () => {
+    setOpen(false)
+    // Return focus to the bubble so keyboard users are not stranded in a hidden panel.
+    bubble.current?.querySelector<HTMLElement>('button')?.focus()
+  }
 
   return (
     <div className="assistant-chat">
@@ -83,8 +85,13 @@ export default function AssistantChat() {
           botName: 'V-Rush helper',
           botDescription: 'Where things are in V-Rush, and computer vision basics.',
           composerPlaceholder: 'Ask where something is, or a CV question…',
-          color: '#7c5cff',
+          color: '#9333ea',
           themeMode: theme === 'light' ? 'light' : 'dark',
+          variant: 'soft',
+          headerVariant: 'glass',
+          radius: 1.5,
+          fontFamily: 'Outfit',
+          botAvatar: `${window.location.origin}/favicon.svg`,
         }}
         // Botpress container styles beat class rules, so placement is inline (as in their docs).
         style={{
@@ -95,13 +102,15 @@ export default function AssistantChat() {
           top: win.top,
           width: win.width,
           height: win.height,
-          borderRadius: '0.75rem',
+          borderRadius: '1.1rem',
           overflow: 'hidden',
-          boxShadow: 'var(--vr-shadow-lg)',
+          boxShadow: 'var(--vr-shadow-lg), 0 0 0 1px rgb(167 139 250 / 0.35), 0 24px 60px -24px rgb(147 51 234 / 0.6)',
         }}
         aria-hidden={!open}
+        {...({ closeWindow: closeChat } satisfies CloseWindowProp)}
       />
       <div
+        ref={bubble}
         title="Drag to move"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

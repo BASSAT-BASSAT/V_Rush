@@ -14,3 +14,5 @@ assistant
 .claude
 .impeccable
 docs
+.github
+backend/tests

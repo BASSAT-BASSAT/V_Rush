@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
@@ -28,7 +29,31 @@ class ExecutionResult:
     step_diagnostics: list[dict[str, Any]] = field(default_factory=list)
 
 
-def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> ExecutionResult:
+def step_thumbnail_base64(
+    image_bgr: np.ndarray, max_px: int = 160, quality: int = 70
+) -> str | None:
+    """Small JPEG of an intermediate result, so the UI can show every stage cheaply."""
+    h, w = image_bgr.shape[:2]
+    if h < 1 or w < 1:
+        return None
+    scale = min(1.0, max_px / float(max(h, w)))
+    thumb = image_bgr
+    if scale < 1.0:
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        thumb = cv2.resize(image_bgr, size, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+    if not ok:
+        return None
+    return base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def execute_pipeline(
+    bgr: np.ndarray,
+    validated: ValidatedPipeline,
+    *,
+    step_previews: bool = False,
+    preview_max_px: int = 160,
+) -> ExecutionResult:
     out = bgr.copy()
     warnings = list(validated.warnings)
     last_kind = "spatial"
@@ -57,16 +82,17 @@ def execute_pipeline(bgr: np.ndarray, validated: ValidatedPipeline) -> Execution
             out = np.clip(out, 0, 255).astype(np.uint8)
         if out.ndim == 2:
             out = cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
-        step_diagnostics.append(
-            {
-                "index": index,
-                "op": op_id,
-                "elapsed_ms": round((perf_counter() - started) * 1000, 3),
-                "input_shape": input_shape,
-                "output_shape": [int(value) for value in out.shape],
-                "output_kind": spec.output_kind,
-            }
-        )
+        diagnostic: dict[str, Any] = {
+            "index": index,
+            "op": op_id,
+            "elapsed_ms": round((perf_counter() - started) * 1000, 3),
+            "input_shape": input_shape,
+            "output_shape": [int(value) for value in out.shape],
+            "output_kind": spec.output_kind,
+        }
+        if step_previews:
+            diagnostic["thumbnail_base64"] = step_thumbnail_base64(out, preview_max_px)
+        step_diagnostics.append(diagnostic)
 
     return ExecutionResult(
         image_bgr=out,

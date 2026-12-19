@@ -20,6 +20,7 @@ from app.schemas import (
     DetectionItem,
 )
 from app.services import local_annotations
+from app.services.guardrails import rate_limited
 
 router = APIRouter(prefix="/annotate", tags=["annotate"])
 
@@ -35,7 +36,7 @@ def annotate_capabilities(_user_id: str = Depends(require_user)) -> AnnotateCapa
 
 @router.post("/detect", response_model=AnnotateDetectResponse)
 async def annotate_detect(
-    _user_id: str = Depends(require_user),
+    _user_id: str = Depends(rate_limited("detect")),
     file: UploadFile = File(...),
     conf: float = Form(default=0.25),
     max_det: int = Form(default=100),

@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Typecheck + build
+        run: npm run build
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      KERNELLAB_AUTH_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest
+      - name: Ruff (advisory)
+        # The codebase predates ruff enforcement (~50 findings). Remove continue-on-error once clean.
+        continue-on-error: true
+        run: python -m ruff check app tests
+
+  vercel-bundle-size:
+    # Vercel caps Python functions at 500 MB uncompressed (raised from 250 MB). Today the
+    # bundle is ~400 MB (OpenCV ~160, onnxruntime ~75, numpy ~55, ONNX models ~53) and
+    # deploys fine. This installs the runtime requirements as the Linux build does and
+    # fails if a new dependency or model would push it past the limit.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies into a bundle folder
+        run: pip install --no-compile --target /tmp/bundle -r backend/requirements.txt
+      - name: Check size budget
+        env:
+          LIMIT_MB: "500"
+          WARN_MB: "460"
+        run: |
+          deps=$(du -sm /tmp/bundle | cut -f1)
+          models=$(du -cm backend/*.onnx | tail -1 | cut -f1)
+          app=$(du -sm backend/app | cut -f1)
+          total=$((deps + models + app))
+          echo "### Python function bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo "| part | MB |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| packages | $deps |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ONNX models | $models |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| app code | $app |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **total** | **$total** / $LIMIT_MB |" >> "$GITHUB_STEP_SUMMARY"
+          du -sm /tmp/bundle/* | sort -rn | head -12
+          echo "Total: ${total} MB (limit ${LIMIT_MB} MB)"
+          if [ "$total" -gt "$LIMIT_MB" ]; then
+            echo "::error::Python bundle is ${total} MB — over Vercel's ${LIMIT_MB} MB limit."
+            exit 1
+          elif [ "$total" -gt "$WARN_MB" ]; then
+            echo "::warning::Python bundle is ${total} MB — within $((LIMIT_MB - total)) MB of Vercel's limit."
+          fi

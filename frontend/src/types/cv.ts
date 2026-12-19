@@ -58,7 +58,11 @@ export interface ProcessResponse {
     input_shape: number[]
     output_shape: number[]
     output_kind: string
+    /** Small JPEG (base64) of this step's output, when step previews were requested. */
+    thumbnail_base64?: string | null
   }>
+  /** True when the server answered from its in-memory result cache. */
+  cached?: boolean
 }
 
 export interface PipelineStepUI {

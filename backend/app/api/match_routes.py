@@ -10,7 +10,6 @@ from typing import Any
 import cv2
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
-from app.auth_deps import require_user
 from app.config import settings
 from app.cv_ops.matchers import (
     detect_and_describe,
@@ -21,12 +20,13 @@ from app.cv_ops.matchers import (
 )
 from app.processing.io_image import ImageDecodeError, decode_image_bytes
 from app.schemas import (
+    MatcherAlgoInfo,
+    MatcherCapabilities,
     MatchOptions,
     MatchResponse,
     MatchStats,
-    MatcherAlgoInfo,
-    MatcherCapabilities,
 )
+from app.services.guardrails import rate_limited
 
 router = APIRouter(tags=["matcher"])
 
@@ -44,7 +44,7 @@ def _png_b64(bgr) -> str:
 
 @router.post("/match", response_model=MatchResponse)
 async def match_images(
-    _user_id: str = Depends(require_user),
+    _user_id: str = Depends(rate_limited("match")),
     image_a: UploadFile = File(...),
     image_b: UploadFile = File(...),
     options: str = Form(default="{}"),
