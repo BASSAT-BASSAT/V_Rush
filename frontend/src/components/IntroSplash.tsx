@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { useI18n } from '../i18n/context'
 import { BrandLogo } from './BrandLogo'
+import { INTRO_DONE_EVENT } from '../lib/deferredScene'
 
 const SEEN_KEY = 'vrush-intro-seen'
-const HOLD_MS = 2900
-const EXIT_MS = 750
+const HOLD_MS = 1800
+const EXIT_MS = 420
 
 /** Plays the intro once per browser session; `?intro=1` replays it. */
 function shouldPlay(): boolean {
@@ -18,12 +19,13 @@ function shouldPlay(): boolean {
   }
 }
 
-const SPARKS = Array.from({ length: 28 }, (_, i) => {
-  const angle = (i / 28) * 360 + (i % 3) * 7
-  const dist = 150 + ((i * 37) % 120)
-  const hue = ['#7dfcff', '#b388ff', '#ff4fd8', '#ffb347', '#ffffff'][i % 5]
-  const delay = 1.05 + (i % 7) * 0.03
-  const size = 3 + (i % 4)
+const SPARK_COUNT = 16
+const SPARKS = Array.from({ length: SPARK_COUNT }, (_, i) => {
+  const angle = (i / SPARK_COUNT) * 360 + (i % 3) * 6
+  const dist = 130 + ((i * 37) % 90)
+  const hue = ['#2ee6b0', '#2fa8ff', '#8b5cf6', '#ff4fa3'][i % 4]
+  const delay = 0.66 + (i % 5) * 0.02
+  const size = 3 + (i % 3)
   return { angle, dist, hue, delay, size }
 })
 
@@ -55,18 +57,17 @@ export function IntroSplash() {
         window.removeEventListener('keydown', onKey)
       }
     }
-    const id = window.setTimeout(() => setPhase('done'), EXIT_MS)
+    const id = window.setTimeout(() => {
+      setPhase('done')
+      window.dispatchEvent(new Event(INTRO_DONE_EVENT))
+    }, EXIT_MS)
     return () => window.clearTimeout(id)
   }, [phase, finish])
 
   if (phase === 'done') return null
 
   return (
-    <div
-      className={`intro${phase === 'exit' ? ' intro--exit' : ''}`}
-      onClick={finish}
-      role="presentation"
-    >
+    <div className={`intro${phase === 'exit' ? ' intro--exit' : ''}`} onClick={finish} role="presentation">
       <div className="intro__aurora" aria-hidden />
       <div className="intro__grid" aria-hidden />
 
@@ -95,7 +96,7 @@ export function IntroSplash() {
 
       <h1 className="intro__title" aria-label={TITLE}>
         {TITLE.split('').map((ch, i) => (
-          <span key={i} style={{ animationDelay: `${1.2 + i * 0.07}s` }} aria-hidden>
+          <span key={i} style={{ animationDelay: `${0.72 + i * 0.042}s` }} aria-hidden>
             {ch}
           </span>
         ))}

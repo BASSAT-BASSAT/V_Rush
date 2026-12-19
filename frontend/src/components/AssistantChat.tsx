@@ -85,7 +85,7 @@ export default function AssistantChat({ initialOpen = false }: { initialOpen?: b
           botName: 'V-Rush helper',
           botDescription: 'Where things are in V-Rush, and computer vision basics.',
           composerPlaceholder: 'Ask where something is, or a CV question…',
-          color: '#9333ea',
+          color: '#0d9488',
           themeMode: theme === 'light' ? 'light' : 'dark',
           variant: 'soft',
           headerVariant: 'glass',
